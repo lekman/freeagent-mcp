@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/lekman/freeagent-mcp/compare/v1.2.2...v1.3.0) (2026-11-30)
+
+
+### Features
+
+* **invoices:** monthly invoices gated on matching timesheets ([#6](https://github.com/lekman/freeagent-mcp/issues/6)) ([c8e7eb0](https://github.com/lekman/freeagent-mcp/commit/c8e7eb07b82fd5bd168c8f6e31238f66537d3dea))
+
 ## [1.2.2](https://github.com/lekman/freeagent-mcp/compare/v1.2.1...v1.2.2) (2026-11-16)
 
 
