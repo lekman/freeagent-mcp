@@ -86,19 +86,19 @@ second one.
 
 ### Hours invoice, one per client
 
-| Field                      | Value                                                       |
-| -------------------------- | ----------------------------------------------------------- |
-| `reference`                | `<PREFIX>-<YYYYMM>`, for example `ACME-202611`              |
-| `contact`                  | From `rules.md`                                             |
-| `project`                  | The client's project URI from `finance.json`                |
-| `dated_on`                 | The date from Step 1                                        |
-| `payment_terms_in_days`    | From `rules.md`. Clients differ, so never assume 30         |
-| `currency`                 | From `rules.md`                                             |
+| Field                      | Value                                                        |
+| -------------------------- | ------------------------------------------------------------ |
+| `reference`                | `<PREFIX>-<YYYYMM>`, for example `ACME-202611`               |
+| `contact`                  | From `rules.md`                                              |
+| `project`                  | The client's project URI from `finance.json`                 |
+| `dated_on`                 | The date from Step 1                                         |
+| `payment_terms_in_days`    | From `rules.md`. Clients differ, so never assume 30          |
+| `currency`                 | From `rules.md`                                              |
 | `comments`                 | `Period: <YYYY>/<MM>`, for example `Period: 2026/11`. Always |
-| `bank_account`             | The account `rules.md` names for the currency               |
-| `always_show_bic_and_iban` | `true` for an invoice in Swedish kronor (SEK)               |
-| `send_new_invoice_emails`  | `false`                                                     |
-| `invoice_items`            | One `Hours` line: the month's FreeAgent total × the rate    |
+| `bank_account`             | The account `rules.md` names for the currency                |
+| `always_show_bic_and_iban` | `true` for an invoice in Swedish kronor (SEK)                |
+| `send_new_invoice_emails`  | `false`                                                      |
+| `invoice_items`            | One `Hours` line: the month's FreeAgent total × the rate     |
 
 **An invoice in SEK always uses the SEK bank account from `rules.md` and always
 shows BIC and IBAN.** A Swedish client pays from a Swedish bank, and an invoice

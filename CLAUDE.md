@@ -22,7 +22,7 @@ the root, each plugin under `plugins/`, and the TypeScript package at the root.
 | `.claude-plugin/marketplace.json`                        | The catalog: one entry per plugin, with source, description, category and tags                                                                   |
 | `plugins/freeagent/.claude-plugin/plugin.json`           | Plugin manifest. Release Please sets its `version` together with `package.json`                                                                  |
 | `plugins/freeagent/.mcp.json`                            | Starts the MCP server from the published package: `npx -y @lekman/freeagent@latest mcp`                                                          |
-| `plugins/freeagent/skills/<domain>/SKILL.md`             | One skill per domain (`bootstrap`, `expenses`, `bills`, `invoices`, `timesheets`), resolving as `freeagent:<domain>`                                         |
+| `plugins/freeagent/skills/<domain>/SKILL.md`             | One skill per domain (`bootstrap`, `expenses`, `bills`, `invoices`, `timesheets`), resolving as `freeagent:<domain>`                             |
 | `plugins/freeagent/skills/expenses/scripts/freeagent.py` | Stdlib-only Python FreeAgent helper for expenses and bills; being ported to the TypeScript package and the MCP server                            |
 | `plugins/freeagent/skills/expenses/scripts/outlook.py`   | Stdlib-only Microsoft Graph helper, the mailbox **write** path (archive and label). The Microsoft 365 connector stays the read path              |
 | `src/`                                                   | The `@lekman/freeagent` package: the API client, readers and writers                                                                             |
