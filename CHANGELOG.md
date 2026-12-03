@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/lekman/freeagent-mcp/compare/v1.4.0...v1.5.0) (2026-12-03)
+
+
+### Features
+
+* **admin-pack:** check the release against the next corporation tax payment ([#10](https://github.com/lekman/freeagent-mcp/issues/10)) ([40dade5](https://github.com/lekman/freeagent-mcp/commit/40dade5583a69d727a27a36633260aa59688c8a5))
+
 ## [1.4.0](https://github.com/lekman/freeagent-mcp/compare/v1.3.0...v1.4.0) (2026-12-03)
 
 
