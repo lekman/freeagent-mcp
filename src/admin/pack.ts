@@ -229,8 +229,10 @@ export class AdminPack {
   /**
    * Corporation tax (nominal 820) and what the company owes its directors
    * (expense accounts 905-x, loan accounts 907-x). A liability is a credit,
-   * so a negative debit balance; an account in debit owes nothing and is
-   * left out rather than netted against another director's credit.
+   * so a negative debit balance. The 820 balance is netted, so a refund due
+   * reads as a negative liability. A director account in debit owes nothing
+   * and is left out rather than netted against another director's credit.
+   * A relevant row without a balance throws rather than reading as zero.
    */
   static liabilities(sheet: RawBalanceSheet): {
     corporationTax: number;
@@ -244,9 +246,11 @@ export class AdminPack {
     const directors: Liability[] = [];
     for (const account of accounts) {
       const code = account.nominal_code ?? "";
-      const owed = -Number(account.total_debit_value ?? 0);
-      if (code === "820") corporationTax += Math.max(0, owed);
-      else if (/^90[57](-|$)/.test(code) && owed > 0)
+      const relevant = code === "820" || /^90[57](-|$)/.test(code);
+      if (!relevant) continue;
+      const owed = -Money.parse(account.total_debit_value);
+      if (code === "820") corporationTax += owed;
+      else if (owed > 0)
         directors.push({
           name: account.name ?? code,
           nominalCode: code,
@@ -262,6 +266,40 @@ export class AdminPack {
     return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
   }
 
+  /**
+   * The next corporation tax payment. The 820 liability holds this year's
+   * estimate plus any earlier year still unpaid. When it exceeds the
+   * estimate, the earlier year's tax comes first: the difference, due after
+   * the last closed period. Otherwise it is this year's estimate, due after
+   * this period.
+   */
+  static nextTax(
+    liability: number,
+    estimate: number,
+    period: { ends_on: string; starts_on: string },
+    periods: { ends_on: string; starts_on: string }[],
+  ): { amount: number; basis: "earlier year" | "this year"; due: string } {
+    const earlier = Money.round(liability - estimate);
+    if (earlier > 0.5) {
+      const closed = periods
+        .map((p) => p.ends_on)
+        .filter((end) => end < period.starts_on)
+        .sort();
+      const lastClosed =
+        closed.at(-1) ?? AdminPack.addDays(period.starts_on, -1);
+      return {
+        amount: earlier,
+        basis: "earlier year",
+        due: AdminPack.taxDue(lastClosed),
+      };
+    }
+    return {
+      amount: Money.round(estimate),
+      basis: "this year",
+      due: AdminPack.taxDue(period.ends_on),
+    };
+  }
+
   /** Bank text with IBANs, sort codes and long digit runs masked. */
   static redact(text: string): string {
     return text
@@ -273,6 +311,20 @@ export class AdminPack {
       .replace(/\d[\d ]{4,}\d/g, (run) =>
         run.replace(/\s/g, "").length >= 6 ? "[masked]" : run,
       );
+  }
+
+  /**
+   * When corporation tax for a period ending `periodEnd` is due: nine months
+   * and one day after the end. A year ending 31 August 2026 pays on
+   * 1 June 2027.
+   */
+  static taxDue(periodEnd: string): string {
+    const start = AdminPack.addDays(periodEnd, 1);
+    const [y, m, d] = start.split("-").map(Number) as [number, number, number];
+    const last = new Date(Date.UTC(y, m - 1 + 10, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m - 1 + 9, Math.min(d, last)))
+      .toISOString()
+      .slice(0, 10);
   }
 
   /** An activity row for an invoice, expense or bill. */
@@ -313,13 +365,12 @@ export class AdminPack {
       return out;
     };
 
-    const accounts =
-      (
-        await this.get<{ bank_accounts?: RawBankAccount[] }>(
-          ["a", "c", "d"],
-          "/v2/bank_accounts",
-        )
-      ).bank_accounts ?? [];
+    const accounts = await this.list<RawBankAccount>(
+      ["a", "c", "d"],
+      "/v2/bank_accounts",
+      "bank_accounts",
+      {},
+    );
 
     const balances = this.balances(accounts, convert);
     const activity = await this.activity(date, accounts);
@@ -327,7 +378,7 @@ export class AdminPack {
     const equity = await this.equity(
       date,
       company?.annual_accounting_periods ?? [],
-      balances.totalCompany,
+      balances,
       convert,
     );
 
@@ -485,11 +536,19 @@ export class AdminPack {
     return { rows, totalCompany };
   }
 
-  /** Section (c). */
+  /**
+   * Section (c), by the operator's rule of 2026-12-03.
+   *
+   * The release is the legal limit: retained profit carried forward for the
+   * accounting year. The check is the cash left after the next corporation
+   * tax payment: cash today, less what is owed to directors, less the
+   * release, plus open invoices due on or before the tax date, less the tax.
+   * Only a negative result is flagged.
+   */
   private async equity(
     date: string,
     periods: { ends_on: string; starts_on: string }[],
-    cash: number,
+    balances: Balances,
     convert: (value: number, ccy: string) => number | null,
   ): Promise<EquityAvailable> {
     const period = periods.find(
@@ -501,13 +560,22 @@ export class AdminPack {
       );
     const pl = (
       await this.get<{
-        profit_and_loss_summary?: { retained_profit_carried_forward?: string };
+        profit_and_loss_summary?: {
+          less?: { title?: string; total?: string }[];
+          retained_profit_carried_forward?: string;
+        };
       }>(["c"], "/v2/accounting/profit_and_loss/summary", {
         from_date: period.starts_on,
         to_date: date,
       })
     ).profit_and_loss_summary;
     const legalLimit = Money.parse(pl?.retained_profit_carried_forward);
+    const estimateRow = (pl?.less ?? []).find((l) =>
+      /^corp/i.test(l.title ?? ""),
+    );
+    const corporationTaxEstimate = estimateRow
+      ? Money.parse(estimateRow.total)
+      : 0;
 
     const sheet =
       (
@@ -518,43 +586,65 @@ export class AdminPack {
         )
       ).balance_sheet ?? {};
     const { corporationTax, directors } = AdminPack.liabilities(sheet);
-    const cashTest = Money.round(
-      cash - corporationTax - directors.reduce((n, d) => n + d.owed, 0),
+    const next = AdminPack.nextTax(
+      corporationTax,
+      corporationTaxEstimate,
+      period,
+      periods,
     );
 
     const open = await this.list<RawDocument>(
       ["c"],
       "/v2/invoices",
       "invoices",
-      {
-        view: "open_or_overdue",
-      },
+      { view: "open_or_overdue" },
     );
     open.sort((a, b) => (a.due_on ?? "").localeCompare(b.due_on ?? ""));
-    let running = cashTest;
     const schedule = open.map((inv) => {
       const dueValue = Number(inv.due_value ?? 0);
       const currency = inv.currency ?? "";
-      const companyValue = convert(dueValue, currency);
-      running = Money.round(running + (companyValue ?? 0));
+      const dueOn = inv.due_on ?? "";
       return {
-        cashAfter: running,
-        companyValue,
+        beforeTax: dueOn !== "" && dueOn <= next.due,
+        companyValue: convert(dueValue, currency),
         currency,
-        dueOn: inv.due_on ?? "",
+        dueOn,
         dueValue,
         reference: inv.reference ?? "",
       };
     });
+    const incomingBeforeTax = Money.round(
+      schedule
+        .filter((s) => s.beforeTax)
+        .reduce((n, s) => n + (s.companyValue ?? 0), 0),
+    );
 
+    const release = Money.round(Math.max(0, legalLimit));
+    const owed = directors.reduce((n, d) => n + d.owed, 0);
+    const cash = balances.totalCompany;
+    const cashAfterTax = Money.round(
+      cash - owed - release + incomingBeforeTax - next.amount,
+    );
+    // A company balance no rate could convert leaves the cash figure
+    // incomplete. A positive one only understates it; a negative one could
+    // hide a shortfall, so the check is then unknown rather than passed.
+    const hiddenDebit = balances.rows.some(
+      (r) => !r.isPersonal && r.companyValue === null && r.balance < 0,
+    );
     return {
       accountingYear: { endsOn: period.ends_on, startsOn: period.starts_on },
       cash,
-      cashTest,
-      corporationTax,
+      cashAfterTax,
+      checkPassed: hiddenDebit ? null : cashAfterTax >= 0,
+      corporationTaxEstimate: Money.round(corporationTaxEstimate),
+      corporationTaxLiability: corporationTax,
       directors,
+      incomingBeforeTax,
       legalLimit,
-      releasable: Money.round(Math.max(0, Math.min(legalLimit, cashTest))),
+      nextTaxAmount: next.amount,
+      nextTaxBasis: next.basis,
+      nextTaxDue: next.due,
+      release,
       schedule,
     };
   }
@@ -613,9 +703,15 @@ export class AdminPack {
       const rate = AdminPack.hourlyRate(project);
       const recordedHours = Money.round(hoursByProject.get(key) ?? 0);
       const estimateHours = estimateByProject.get(key) ?? 0;
-      const recordedValue = Money.round(recordedHours * (rate ?? 0));
-      const estimateValue = Money.round(estimateHours * (rate ?? 0));
-      const total = Money.round(recordedValue + estimateValue);
+      // Hours with no readable rate have no value, which is not a value of 0.
+      const priced = (hours: number) =>
+        rate === null ? null : Money.round(hours * rate);
+      const recordedValue = priced(recordedHours);
+      const estimateValue = priced(estimateHours);
+      const total =
+        recordedValue === null || estimateValue === null
+          ? null
+          : Money.round(recordedValue + estimateValue);
       const currency = project?.currency ?? "";
       return {
         client: labelByProject.get(key) ?? project?.name ?? key,
@@ -626,16 +722,17 @@ export class AdminPack {
         recordedHours,
         recordedValue,
         total,
-        totalCompany: convert(total, currency),
+        totalCompany: total === null ? null : convert(total, currency),
       };
     });
     rows.sort((a, b) => a.client.localeCompare(b.client));
 
     const totalsByCurrency: Record<string, number> = {};
     for (const r of rows)
-      totalsByCurrency[r.currency] = Money.round(
-        (totalsByCurrency[r.currency] ?? 0) + r.total,
-      );
+      if (r.total !== null)
+        totalsByCurrency[r.currency] = Money.round(
+          (totalsByCurrency[r.currency] ?? 0) + r.total,
+        );
     return {
       monthEnd,
       monthStart,
@@ -644,6 +741,11 @@ export class AdminPack {
         rows.reduce((n, r) => n + (r.totalCompany ?? 0), 0),
       ),
       totalsByCurrency,
+      unpriced: rows
+        .filter(
+          (r) => r.hourlyRate === null && r.recordedHours + r.estimateHours > 0,
+        )
+        .map((r) => r.client),
     };
   }
 

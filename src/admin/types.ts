@@ -64,16 +64,16 @@ export interface ForecastRow {
   currency: string;
   /** Hours the rules expect on the remaining days of the month. */
   estimateHours: number;
-  /** Estimate in the project currency. */
-  estimateValue: number;
+  /** Estimate in the project currency, or null when the rate is unknown. */
+  estimateValue: number | null;
   /** Hourly rate in the project currency, or null when it cannot be read. */
   hourlyRate: number | null;
   /** Hours recorded from the first of the month to the report date. */
   recordedHours: number;
-  /** Recorded hours at the rate, in the project currency. */
-  recordedValue: number;
-  /** Recorded plus estimate, in the project currency. */
-  total: number;
+  /** Recorded hours at the rate, or null when the rate is unknown. */
+  recordedValue: number | null;
+  /** Recorded plus estimate, or null when the rate is unknown. */
+  total: number | null;
   /** Total in the company currency, or null when no rate converts it. */
   totalCompany: number | null;
 }
@@ -90,6 +90,8 @@ export interface MonthForecast {
   totalCompany: number;
   /** Totals per project currency, unconverted. */
   totalsByCurrency: Record<string, number>;
+  /** Clients with hours but no readable rate, left out of every total. */
+  unpriced: string[];
 }
 
 /** A balance-sheet account that reduces the cash test. */
@@ -104,8 +106,8 @@ export interface Liability {
 
 /** One open invoice in the cash schedule. */
 export interface ScheduledReceipt {
-  /** Running cash test after this invoice is paid, company currency. */
-  cashAfter: number;
+  /** Whether it falls due on or before the next corporation tax payment. */
+  beforeTax: boolean;
   /** Due value in the company currency, or null when no rate converts it. */
   companyValue: number | null;
   /** Invoice currency. */
@@ -118,23 +120,45 @@ export interface ScheduledReceipt {
   reference: string;
 }
 
-/** Section (c). */
+/**
+ * Section (c), by the operator's rule of 2026-12-03: the release is the
+ * legal limit, checked against the cash left after the next corporation tax
+ * payment.
+ */
 export interface EquityAvailable {
   /** Accounting year the legal limit is measured in. */
   accountingYear: { endsOn: string; startsOn: string };
   /** Cash across company bank accounts, company currency (from section d). */
   cash: number;
-  /** Cash less corporation tax and amounts owed to directors. */
-  cashTest: number;
-  /** Corporation tax liability, nominal 820. */
-  corporationTax: number;
+  /**
+   * Cash, less owed to directors, less the release, plus open invoices due
+   * by the tax date, less the next tax payment.
+   */
+  cashAfterTax: number;
+  /**
+   * True when `cashAfterTax` is 0 or more, false when it is negative, null
+   * when a negative company balance could not be converted.
+   */
+  checkPassed: boolean | null;
+  /** This year's corporation tax estimate from the P&L summary. */
+  corporationTaxEstimate: number;
+  /** Corporation tax liability on the balance sheet, nominal 820. */
+  corporationTaxLiability: number;
   /** Director expense and loan accounts in credit, nominal 905-x and 907-x. */
   directors: Liability[];
-  /** Retained profit carried forward for the accounting year: the legal limit. */
+  /** Open invoices due on or before `nextTaxDue`, company currency. */
+  incomingBeforeTax: number;
+  /** Retained profit carried forward for the accounting year. */
   legalLimit: number;
-  /** The lower of the legal limit and the cash test, never below zero. */
-  releasable: number;
-  /** Open invoices by due date, and the cash test after each is paid. */
+  /** The next corporation tax payment. */
+  nextTaxAmount: number;
+  /** Whether the next payment is an earlier year's unpaid tax or this year's estimate. */
+  nextTaxBasis: "earlier year" | "this year";
+  /** When the next payment is due: nine months and one day after its period ends. */
+  nextTaxDue: string;
+  /** The release: the legal limit, never below zero. */
+  release: number;
+  /** Open invoices by due date. */
   schedule: ScheduledReceipt[];
 }
 

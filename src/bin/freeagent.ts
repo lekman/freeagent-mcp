@@ -32,7 +32,7 @@ import type {
 
 import { AdminPack, AdminReport, fetchFxRates } from "../admin/index.ts";
 import { ClientFactory } from "../client/index.ts";
-import { ConfigStore } from "../config/index.ts";
+import { Config, ConfigStore } from "../config/index.ts";
 import { runTasksCli, WorkEvidence } from "../evidence/index.ts";
 import { serveStdio } from "../mcp/index.ts";
 import { TimesheetSync, TimesheetWriter } from "../timesheets/index.ts";
@@ -50,6 +50,18 @@ const has = (name: string): boolean => argv.includes(`--${name}`);
 const die = (message: string): never => {
   console.error(`error: ${message}`);
   process.exit(2);
+};
+
+/**
+ * A date flag: absent is undefined, present must be a real YYYY-MM-DD. A
+ * flag given without a value would otherwise take the next flag as its date.
+ */
+const dateFlag = (name: string): string | undefined => {
+  if (!has(name)) return undefined;
+  const value = flag(name);
+  return Config.isDate(value)
+    ? value
+    : die(`--${name} needs a date as YYYY-MM-DD, got "${value ?? ""}"`);
 };
 
 /** Parse `"Acme=40,Globex=20"` into client/hours pairs. */
@@ -136,7 +148,7 @@ const main = async (): Promise<void> => {
         now: () => new Date(),
       },
     );
-    const date = flag("date") ?? TimesheetSync.localDate(new Date());
+    const date = dateFlag("date") ?? TimesheetSync.localDate(new Date());
     const markdown = AdminReport.render(await pack.build(date));
     const out = flag("out");
     if (out) {
@@ -153,10 +165,10 @@ const main = async (): Promise<void> => {
       ConfigStore.load(),
       new WorkEvidence(runTasksCli),
     );
-    const to = flag("to") ?? TimesheetSync.localDate(new Date());
+    const to = dateFlag("to") ?? TimesheetSync.localDate(new Date());
     const report = await sync.run({
       dryRun: has("dry-run"),
-      from: flag("from") ?? TimesheetSync.defaultRange(to).from,
+      from: dateFlag("from") ?? TimesheetSync.defaultRange(to).from,
       to,
     });
     if (has("json")) console.log(JSON.stringify(report, null, 2));

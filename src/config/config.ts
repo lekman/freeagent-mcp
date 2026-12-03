@@ -27,6 +27,19 @@ export class Config {
     );
   }
 
+  /**
+   * Whether a value is a real calendar date written YYYY-MM-DD. The pattern
+   * alone accepts 2026-02-31, which no day would ever match.
+   */
+  static isDate(value: unknown): value is string {
+    if (typeof value !== "string" || !DATE.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return (
+      !Number.isNaN(parsed.getTime()) &&
+      parsed.toISOString().slice(0, 10) === value
+    );
+  }
+
   /** Validate a parsed config, filling only what has a safe default. */
   static parse(raw: unknown): FinanceConfig {
     if (typeof raw !== "object" || raw === null) {
@@ -90,13 +103,22 @@ export class Config {
     const labels = new Set(
       Object.keys(clients).map((l) => l.trim().toLowerCase()),
     );
+    const seen = new Set<string>();
     for (const [label, value] of Object.entries(raw)) {
       const where = `finance.json: rule "${label}"`;
       if (typeof value !== "object" || value === null || Array.isArray(value))
         throw new Error(`${where} must be an object`);
       const rule = value as ClientRule;
-      if (!labels.has(label.trim().toLowerCase()))
+      const key = label.trim().toLowerCase();
+      if (!labels.has(key))
         throw new Error(`${where} names no client in \`clients\``);
+      // Labels match in any case, so two rules differing only in case would
+      // leave which one applies to the order of the keys.
+      if (seen.has(key))
+        throw new Error(
+          `${where} repeats another rule's label in another case`,
+        );
+      seen.add(key);
       if (rule.adHoc !== undefined && typeof rule.adHoc !== "boolean")
         throw new Error(`${where}: \`adHoc\` must be true or false`);
       if (
@@ -108,14 +130,14 @@ export class Config {
         );
       for (const key of ["from", "until"] as const) {
         const date = rule[key];
-        if (date !== undefined && date !== null && !DATE.test(String(date)))
+        if (date !== undefined && date !== null && !Config.isDate(date))
           throw new Error(`${where}: \`${key}\` must be YYYY-MM-DD or null`);
       }
       if (rule.overrides !== undefined) {
         if (typeof rule.overrides !== "object" || rule.overrides === null)
           throw new Error(`${where}: \`overrides\` must be an object`);
         for (const [date, hours] of Object.entries(rule.overrides)) {
-          if (!DATE.test(date) || typeof hours !== "number" || hours < 0)
+          if (!Config.isDate(date) || typeof hours !== "number" || hours < 0)
             throw new Error(
               `${where}: override "${date}" must map YYYY-MM-DD to hours of 0 or more`,
             );
