@@ -1,6 +1,7 @@
-import type { ClientMapping, FinanceConfig } from "./types.ts";
+import type { ClientMapping, ClientRule, FinanceConfig } from "./types.ts";
 
 const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Validation for the operator config.
@@ -56,14 +57,75 @@ export class Config {
         `finance.json: client "${incomplete[0]}" needs both project and task URIs — the API requires task and has no default`,
       );
     }
+    const clients = candidate.clients as Record<string, ClientMapping>;
+    const rules = Config.parseRules(candidate.rules, clients);
     return {
-      clients: candidate.clients as Record<string, ClientMapping>,
+      clients,
       holidays: Array.isArray(candidate.holidays) ? candidate.holidays : [],
+      ...(rules ? { rules } : {}),
       user: candidate.user,
       workingDays:
         Array.isArray(candidate.workingDays) && candidate.workingDays.length > 0
           ? candidate.workingDays
           : DEFAULT_WORKING_DAYS,
     };
+  }
+
+  /**
+   * Validate the standing rules. They write billable hours without a grid
+   * gate, so a rule that cannot be read exactly stops the whole config
+   * rather than being skipped: a skipped rule reads as "no hours" and a
+   * half-read one as the wrong hours.
+   */
+  static parseRules(
+    raw: unknown,
+    clients: Record<string, ClientMapping>,
+  ): Record<string, ClientRule> | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error(
+        "finance.json: `rules` must be an object of label -> rule",
+      );
+    }
+    const labels = new Set(
+      Object.keys(clients).map((l) => l.trim().toLowerCase()),
+    );
+    for (const [label, value] of Object.entries(raw)) {
+      const where = `finance.json: rule "${label}"`;
+      if (typeof value !== "object" || value === null || Array.isArray(value))
+        throw new Error(`${where} must be an object`);
+      const rule = value as ClientRule;
+      if (!labels.has(label.trim().toLowerCase()))
+        throw new Error(`${where} names no client in \`clients\``);
+      if (rule.adHoc !== undefined && typeof rule.adHoc !== "boolean")
+        throw new Error(`${where}: \`adHoc\` must be true or false`);
+      if (
+        !rule.adHoc &&
+        !(typeof rule.hoursPerDay === "number" && rule.hoursPerDay > 0)
+      )
+        throw new Error(
+          `${where}: \`hoursPerDay\` must be a positive number unless \`adHoc\` is true`,
+        );
+      for (const key of ["from", "until"] as const) {
+        const date = rule[key];
+        if (date !== undefined && date !== null && !DATE.test(String(date)))
+          throw new Error(`${where}: \`${key}\` must be YYYY-MM-DD or null`);
+      }
+      if (rule.overrides !== undefined) {
+        if (typeof rule.overrides !== "object" || rule.overrides === null)
+          throw new Error(`${where}: \`overrides\` must be an object`);
+        for (const [date, hours] of Object.entries(rule.overrides)) {
+          if (!DATE.test(date) || typeof hours !== "number" || hours < 0)
+            throw new Error(
+              `${where}: override "${date}" must map YYYY-MM-DD to hours of 0 or more`,
+            );
+        }
+      }
+      for (const key of ["tasksClient", "defaultComment"] as const) {
+        if (rule[key] !== undefined && typeof rule[key] !== "string")
+          throw new Error(`${where}: \`${key}\` must be a string`);
+      }
+    }
+    return raw as Record<string, ClientRule>;
   }
 }

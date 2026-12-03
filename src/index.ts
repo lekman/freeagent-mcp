@@ -11,6 +11,19 @@ export type {
   TokenCache,
   TokenResponse,
 } from "./auth/index.ts";
+export {
+  AdminPack,
+  AdminReport,
+  fetchFxRates,
+  FX_URL,
+  FxRates,
+} from "./admin/index.ts";
+export type {
+  AdminPackData,
+  AdminPackDeps,
+  FxSource,
+  FxTable,
+} from "./admin/index.ts";
 export { BankReader } from "./banking/index.ts";
 export type {
   BankAccount,
@@ -38,8 +51,12 @@ export type {
   IFreeAgentClient,
 } from "./client/index.ts";
 export { Config, ConfigStore, DEFAULT_CONFIG_PATH } from "./config/index.ts";
-export type { ClientMapping, FinanceConfig } from "./config/index.ts";
-export { Evidence } from "./evidence/index.ts";
+export type {
+  ClientMapping,
+  ClientRule,
+  FinanceConfig,
+} from "./config/index.ts";
+export { Evidence, runTasksCli, WorkEvidence } from "./evidence/index.ts";
 export {
   EXPENSE_ACCOUNT_CODE,
   ExpenseReader,
@@ -50,6 +67,8 @@ export type {
   EvidenceQuery,
   EvidenceState,
   EvidenceVerdict,
+  TasksRunner,
+  WorkReport,
 } from "./evidence/index.ts";
 export { InvoiceReader, Invoices } from "./invoices/index.ts";
 export type {
@@ -59,9 +78,17 @@ export type {
   InvoiceView,
 } from "./invoices/index.ts";
 export { Money, PRIMARY_CURRENCIES } from "./money/index.ts";
-export { Timesheets, TimesheetWriter } from "./timesheets/index.ts";
+export {
+  Rules,
+  Timesheets,
+  TimesheetSync,
+  TimesheetWriter,
+} from "./timesheets/index.ts";
 export type {
+  ExpectedHours,
   PlannedSlip,
+  SyncOptions,
+  SyncReport,
   TimesheetPlan,
   Timeslip,
 } from "./timesheets/index.ts";

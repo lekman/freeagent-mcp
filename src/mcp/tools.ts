@@ -2,13 +2,28 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { z } from "zod";
 
+import type { AdminPack } from "../admin/index.ts";
 import type { TimesheetPlan } from "../timesheets/index.ts";
 
-import { TimesheetWriter } from "../timesheets/index.ts";
+import { AdminReport } from "../admin/index.ts";
+import { TimesheetSync, TimesheetWriter } from "../timesheets/index.ts";
 
 /** How the tools reach FreeAgent. A factory, so a missing credential is a tool error, not a crash at start. */
 export interface TimesheetToolDeps {
+  /** The standing-rules sync. */
+  sync: () => TimesheetSync;
+  /** Today's local date, YYYY-MM-DD. */
+  today: () => string;
+  /** The timesheet reader and writer. */
   writer: () => TimesheetWriter;
+}
+
+/** How the admin tools reach FreeAgent. */
+export interface AdminToolDeps {
+  /** The admin pack builder. */
+  pack: () => AdminPack;
+  /** Today's local date, YYYY-MM-DD. */
+  today: () => string;
 }
 
 const DATE = z
@@ -118,6 +133,57 @@ export function registerTimesheetTools(
     async ({ descriptions }) => {
       const updated = await deps.writer().describe(descriptions);
       return text({ described: updated.length });
+    },
+  );
+
+  server.registerTool(
+    "timesheets_sync",
+    {
+      annotations: {
+        destructiveHint: false,
+        idempotentHint: true,
+        readOnlyHint: false,
+      },
+      description:
+        "Write the hours the standing rules in finance.json cover, with no grid gate (operator decision of 2026-12-03). Creates missing slips, sets recorded hours that differ from a named-day override, and reports a recorded day that differs from the plain rule as a conflict without changing it. Describes slips that have no comment from the task database, or with the rule's defaultComment as a marked fallback. Never deletes a slip and never replaces a comment. Reads back after writing. Default range: the first of the month to today. dryRun returns the same report and writes nothing.",
+      inputSchema: {
+        dryRun: z.boolean().optional(),
+        from: DATE.optional(),
+        to: DATE.optional(),
+      },
+    },
+    async ({ dryRun, from, to }) => {
+      const range = TimesheetSync.defaultRange(to ?? deps.today());
+      const report = await deps
+        .sync()
+        .run({ dryRun, from: from ?? range.from, to: range.to });
+      const failed = (report.readBack?.mismatches.length ?? 0) > 0;
+      return { ...text(report), ...(failed ? { isError: true } : {}) };
+    },
+  );
+}
+
+/**
+ * The admin tools. `admin_pack` only reads: it returns the evening admin
+ * report as Markdown.
+ */
+export function registerAdminTools(
+  server: McpServer,
+  deps: AdminToolDeps,
+): void {
+  server.registerTool(
+    "admin_pack",
+    {
+      annotations: { readOnlyHint: true },
+      description:
+        "Read-only. The admin pack for one day as Markdown: (a) bank, invoice, expense and bill activity; (b) the month's billing forecast from recorded hours and the standing rules; (c) equity available, the lower of retained profit and the cash test, with open invoices by due date; (d) every bank balance converted to the company currency. Every section names its sources and read times. Default date: today.",
+      inputSchema: { date: DATE.optional() },
+    },
+    async ({ date }) => {
+      const data = await deps.pack().build(date ?? deps.today());
+      return {
+        content: [{ text: AdminReport.render(data), type: "text" as const }],
+      };
     },
   );
 }

@@ -10,23 +10,35 @@
  *   freeagent timesheets apply --from D --to D --hours "Acme=40,Globex=40"
  *   freeagent timesheets describe --input-file descriptions.json
  *   freeagent timesheets show --from D --to D --require-descriptions
- *   freeagent mcp      the same timesheet commands as MCP tools, on stdio
+ *   freeagent timesheets sync [--from D] [--to D] [--dry-run]
+ *   freeagent admin-pack [--date D] [--out FILE]
+ *   freeagent mcp      the same commands as MCP tools, on stdio
  *
  * `plan` never writes. `apply` re-plans first and writes only what is still
  * missing, so running it twice is safe and running it after a manual edit
- * reports a conflict rather than overwriting one.
+ * reports a conflict rather than overwriting one. `sync` writes only what the
+ * standing rules in finance.json cover. `admin-pack` only reads.
  *
  * Add --json for machine-readable output.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
-import type { SlipDescription, TimesheetPlan } from "../timesheets/index.ts";
+import type {
+  SlipDescription,
+  SyncReport,
+  TimesheetPlan,
+} from "../timesheets/index.ts";
 
+import { AdminPack, AdminReport, fetchFxRates } from "../admin/index.ts";
 import { ClientFactory } from "../client/index.ts";
 import { ConfigStore } from "../config/index.ts";
+import { runTasksCli, WorkEvidence } from "../evidence/index.ts";
 import { serveStdio } from "../mcp/index.ts";
-import { TimesheetWriter } from "../timesheets/index.ts";
+import { TimesheetSync, TimesheetWriter } from "../timesheets/index.ts";
+
+const USAGE =
+  "usage: freeagent timesheets <show|plan|apply|describe|sync> … | freeagent admin-pack [--date D] [--out FILE] | freeagent mcp";
 
 const argv = process.argv.slice(2);
 const flag = (name: string): string | undefined => {
@@ -76,6 +88,35 @@ const render = (plan: TimesheetPlan, from: string, to: string): void => {
   }
 };
 
+/** A sync report in a few lines. */
+const renderSync = (r: SyncReport): void => {
+  const mode = r.dryRun ? "DRY RUN, nothing written" : "written";
+  console.log(`\nSYNC  ${r.from} .. ${r.to}  (${mode})\n`);
+  for (const c of r.created)
+    console.log(`  create   ${c.date}  ${c.client} ${c.hours}h`);
+  for (const u of r.updated)
+    console.log(
+      `  override ${u.date}  ${u.client} ${u.previousHours}h -> ${u.hours}h`,
+    );
+  for (const c of r.conflicts)
+    console.log(
+      `  CONFLICT ${c.date}  ${c.client} recorded ${c.recordedHours}h, ${c.source} says ${c.expectedHours}h: ${c.reason}`,
+    );
+  for (const d of r.described)
+    console.log(
+      `  describe ${d.date}  ${d.client ?? "?"} [${d.source}] ${d.comment}`,
+    );
+  for (const u of r.undescribed)
+    console.log(`  no description ${u.date}  ${u.client ?? u.project ?? "?"}`);
+  for (const e of r.evidenceErrors) console.log(`  evidence error: ${e}`);
+  if (r.adHoc.length)
+    console.log(`  ad hoc, no hours generated: ${r.adHoc.join(", ")}`);
+  if (r.readBack) {
+    console.log(`  read back: ${r.readBack.slips} timeslips in range`);
+    for (const m of r.readBack.mismatches) console.error(`  MISMATCH ${m}`);
+  }
+};
+
 const main = async (): Promise<void> => {
   const [domain, action] = argv;
   if (domain === "mcp") {
@@ -86,8 +127,43 @@ const main = async (): Promise<void> => {
     await serveStdio(pkg.version);
     return;
   }
-  if (domain !== "timesheets")
-    die("usage: freeagent timesheets <show|plan|apply|describe> …");
+  if (domain === "admin-pack") {
+    const pack = new AdminPack(
+      ClientFactory.fromEnvironment(),
+      ConfigStore.load(),
+      {
+        fx: fetchFxRates,
+        now: () => new Date(),
+      },
+    );
+    const date = flag("date") ?? TimesheetSync.localDate(new Date());
+    const markdown = AdminReport.render(await pack.build(date));
+    const out = flag("out");
+    if (out) {
+      writeFileSync(out, markdown);
+      console.log(`wrote ${out}`);
+    } else process.stdout.write(markdown);
+    return;
+  }
+  if (domain !== "timesheets") die(USAGE);
+
+  if (action === "sync") {
+    const sync = new TimesheetSync(
+      ClientFactory.fromEnvironment(),
+      ConfigStore.load(),
+      new WorkEvidence(runTasksCli),
+    );
+    const to = flag("to") ?? TimesheetSync.localDate(new Date());
+    const report = await sync.run({
+      dryRun: has("dry-run"),
+      from: flag("from") ?? TimesheetSync.defaultRange(to).from,
+      to,
+    });
+    if (has("json")) console.log(JSON.stringify(report, null, 2));
+    else renderSync(report);
+    if ((report.readBack?.mismatches.length ?? 0) > 0) process.exit(3);
+    return;
+  }
 
   if (action === "describe") {
     const file =
@@ -133,7 +209,7 @@ const main = async (): Promise<void> => {
   }
 
   if (action !== "plan" && action !== "apply") {
-    die("usage: freeagent timesheets <show|plan|apply|describe> …");
+    die(USAGE);
   }
 
   const pairs = parseHours(
