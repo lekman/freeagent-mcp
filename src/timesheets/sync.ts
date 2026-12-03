@@ -193,7 +193,7 @@ export class TimesheetSync {
       undescribed: [],
       updated: [],
     };
-    const existing = await this.writer.list(from, to);
+    const existing = await this.mine(from, to);
     const creates: (SyncCreate & { project: string; task: string })[] = [];
     const describer = this.describer(report);
 
@@ -326,7 +326,7 @@ export class TimesheetSync {
       });
     }
 
-    const after = await this.writer.list(from, to);
+    const after = await this.mine(from, to);
     report.readBack = {
       mismatches: this.mismatches(after, creates, report.updated),
       slips: after.length,
@@ -376,6 +376,17 @@ export class TimesheetSync {
       if (mapping.project === project) return label;
     }
     return undefined;
+  }
+
+  /**
+   * The configured user's slips in a range. Another user's slip on the same
+   * project and day is not this user's hours, so it is neither counted,
+   * overridden nor described.
+   */
+  private async mine(from: string, to: string): Promise<Timeslip[]> {
+    return (await this.writer.list(from, to)).filter(
+      (s) => !s.user || s.user === this.config.user,
+    );
   }
 
   /** What the read-back does not show of what was written. */

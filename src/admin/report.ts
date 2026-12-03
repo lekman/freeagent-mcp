@@ -28,6 +28,12 @@ export class AdminReport {
       "",
       `Generated ${data.generatedAt}. Company currency ${ccy}. Converted figures use the market rate table at ${data.fx.url}, dated ${data.fx.date}, not the rate the ledger booked. Account numbers, sort codes and IBANs are not shown.`,
       "",
+      ...(data.generatedAt.startsWith(data.date)
+        ? []
+        : [
+            `**Bank balances are the feeds' balances when the pack was read, not on ${data.date}.** The cash figures in (c) and (d) mix them with the ledger as at ${data.date}.`,
+            "",
+          ]),
       ...AdminReport.activity(data),
       ...AdminReport.forecast(data),
       ...AdminReport.equity(data),
@@ -113,31 +119,46 @@ export class AdminReport {
     const m = AdminReport.money;
     const schedule = e.schedule.length
       ? [
-          `| Due | Reference | Due value | ${ccy} | Cash test after |`,
-          "| --- | --- | ---: | ---: | ---: |",
+          `| Due | Reference | Due value | ${ccy} | Due by the tax date |`,
+          "| --- | --- | ---: | ---: | --- |",
           ...e.schedule.map(
             (s) =>
-              `| ${s.dueOn} | ${AdminReport.cell(s.reference)} | ${m(s.dueValue)} ${s.currency} | ${m(s.companyValue)} | ${m(s.cashAfter)} |`,
+              `| ${s.dueOn} | ${AdminReport.cell(s.reference)} | ${m(s.dueValue)} ${s.currency} | ${m(s.companyValue)} | ${s.beforeTax ? "yes" : "no"} |`,
           ),
           "",
         ]
       : ["None.", ""];
+    const tax =
+      e.nextTaxBasis === "earlier year"
+        ? `the earlier year's unpaid tax (liability ${m(e.corporationTaxLiability)} less this year's estimate ${m(e.corporationTaxEstimate)})`
+        : "this year's estimate";
+    const verdict =
+      e.checkPassed === null
+        ? "**Check unknown**: a negative balance in a currency with no FX rate is left out of the cash."
+        : e.checkPassed
+          ? "The check passes."
+          : `**Check fails**: the release leaves ${m(-e.cashAfterTax)} ${ccy} short of the tax payment. Release less, or wait for income.`;
     return [
       "## (c) Equity available",
       "",
+      `The release is the legal limit. The check is the cash left after the next corporation tax payment, ${tax}, due ${e.nextTaxDue}.`,
+      "",
       `| Figure | ${ccy} |`,
       "| --- | ---: |",
-      `| Legal limit: retained profit carried forward, accounting year ${e.accountingYear.startsOn} to ${e.accountingYear.endsOn} | ${m(e.legalLimit)} |`,
+      `| **Release: legal limit, retained profit carried forward, accounting year ${e.accountingYear.startsOn} to ${e.accountingYear.endsOn}** | **${m(e.release)}** |`,
       `| Cash across company bank accounts (section d) | ${m(e.cash)} |`,
-      `| Less Corporation Tax (nominal 820) | ${m(-e.corporationTax)} |`,
       ...e.directors.map(
         (d) =>
           `| Less owed to director: ${AdminReport.cell(d.name)} (nominal ${d.nominalCode}) | ${m(-d.owed)} |`,
       ),
-      `| Cash test | ${m(e.cashTest)} |`,
-      `| **Releasable, the lower of the legal limit and the cash test** | **${m(e.releasable)}** |`,
+      `| Less the release | ${m(-e.release)} |`,
+      `| Plus open invoices due by ${e.nextTaxDue} | ${m(e.incomingBeforeTax)} |`,
+      `| Less corporation tax due ${e.nextTaxDue} | ${m(-e.nextTaxAmount)} |`,
+      `| Cash left after that payment | ${m(e.cashAfterTax)} |`,
       "",
-      "Open invoices by due date, and the cash test once each is paid:",
+      verdict,
+      "",
+      "Open invoices by due date:",
       "",
       ...schedule,
       AdminReport.sources(data, "c"),
@@ -167,6 +188,11 @@ export class AdminReport {
       ...(rows.length ? rows : ["| None | | | | | | | | |"]),
       "",
       `Total by project currency: ${byCurrency || "none"}. Total in ${ccy}: **${m(f.totalCompany)}**.`,
+      ...(f.unpriced.length
+        ? [
+            `No hourly rate could be read for ${f.unpriced.join(", ")}: their hours are left out of every total.`,
+          ]
+        : []),
       "",
       AdminReport.sources(data, "b"),
       "",

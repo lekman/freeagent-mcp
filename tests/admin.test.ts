@@ -64,7 +64,13 @@ const routes = (overrides: Record<string, unknown> = {}) => ({
     },
   }),
   "/v2/accounting/profit_and_loss/summary": () => ({
-    profit_and_loss_summary: { retained_profit_carried_forward: "5000.00" },
+    profit_and_loss_summary: {
+      less: [
+        { title: "Corp. Tax (est.)", total: "200.00" },
+        { title: "Dividends", total: "0.0" },
+      ],
+      retained_profit_carried_forward: "1000.00",
+    },
   }),
   "/v2/bank_accounts": () => ({
     bank_accounts: [
@@ -223,6 +229,12 @@ const routes = (overrides: Record<string, unknown> = {}) => ({
               due_value: "500.00",
               reference: "GLOBEX-202611",
             },
+            {
+              currency: "GBP",
+              due_on: "2027-07-01",
+              due_value: "77.00",
+              reference: "GLOBEX-202706",
+            },
           ],
         }
       : {
@@ -309,52 +321,164 @@ describe("AdminPack calculations", () => {
     expect(data.unconverted).toEqual(["USD"]);
   });
 
-  test("(c) releasable is the lower of retained profit and the cash test", async () => {
+  test("(c) the release is the legal limit, checked against the earlier year's unpaid tax", async () => {
     const { data } = await build();
     const e = data.equity;
     expect(e.accountingYear).toEqual({
       endsOn: "2027-08-31",
       startsOn: "2026-09-01",
     });
-    expect(e.legalLimit).toBe(5000);
-    expect(e.corporationTax).toBe(300);
+    expect(e.legalLimit).toBe(1000);
+    expect(e.release).toBe(1000);
     // 905-2 is in debit: that director owes the company, so it is left out.
     expect(e.directors).toEqual([
       { name: "Expense Account: A", nominalCode: "905-1", owed: 100 },
       { name: "Director Loan Account: A", nominalCode: "907-1", owed: 200 },
     ]);
-    expect(e.cash).toBe(3000);
-    expect(e.cashTest).toBe(2400);
-    expect(e.releasable).toBe(2400);
-    expect(
-      e.schedule.map((s) => [s.dueOn, s.companyValue, s.cashAfter]),
-    ).toEqual([
-      ["2026-12-10", 500, 2900],
-      ["2026-12-20", 1000, 3900],
+    // The 820 liability (300) exceeds this year's estimate (200), so the
+    // earlier year's 100 is next, due nine months and a day after 31 Aug 2026.
+    expect(e.corporationTaxLiability).toBe(300);
+    expect(e.corporationTaxEstimate).toBe(200);
+    expect([e.nextTaxBasis, e.nextTaxDue, e.nextTaxAmount]).toEqual([
+      "earlier year",
+      "2027-06-01",
+      100,
     ]);
+    expect(
+      e.schedule.map((s) => [s.dueOn, s.companyValue, s.beforeTax]),
+    ).toEqual([
+      ["2026-12-10", 500, true],
+      ["2026-12-20", 1000, true],
+      ["2027-07-01", 77, false],
+    ]);
+    expect(e.incomingBeforeTax).toBe(1500);
+    // 3000 cash - 300 directors - 1000 release + 1500 invoices - 100 tax.
+    expect(e.cash).toBe(3000);
+    expect(e.cashAfterTax).toBe(3100);
+    expect(e.checkPassed).toBe(true);
   });
 
-  test("(c) the legal limit caps the release when cash is ample", async () => {
-    const { data } = await build({
-      "/v2/accounting/profit_and_loss/summary": () => ({
-        profit_and_loss_summary: { retained_profit_carried_forward: "1000.00" },
-      }),
-    });
-    expect(data.equity.releasable).toBe(1000);
-  });
-
-  test("(c) a negative cash test releases nothing", async () => {
+  test("(c) with no earlier tax unpaid, this year's estimate is next", async () => {
     const { data } = await build({
       "/v2/accounting/balance_sheet": () => ({
         balance_sheet: {
           current_liabilities: {
-            accounts: [{ nominal_code: "820", total_debit_value: -9000 }],
+            accounts: [{ nominal_code: "820", total_debit_value: -200 }],
           },
         },
       }),
     });
-    expect(data.equity.cashTest).toBe(-6000);
-    expect(data.equity.releasable).toBe(0);
+    const e = data.equity;
+    expect([e.nextTaxBasis, e.nextTaxDue, e.nextTaxAmount]).toEqual([
+      "this year",
+      "2028-06-01",
+      200,
+    ]);
+    expect(e.incomingBeforeTax).toBe(1577);
+    expect(e.cashAfterTax).toBe(3000 - 1000 + 1577 - 200);
+  });
+
+  test("(c) a release the cash cannot cover fails the check", async () => {
+    const { data } = await build({
+      "/v2/accounting/profit_and_loss/summary": () => ({
+        profit_and_loss_summary: { retained_profit_carried_forward: "9000.00" },
+      }),
+    });
+    // No estimate row: the whole 820 liability is earlier-year tax.
+    expect(data.equity.nextTaxAmount).toBe(300);
+    expect(data.equity.cashAfterTax).toBe(3000 - 300 - 9000 + 1500 - 300);
+    expect(data.equity.checkPassed).toBe(false);
+    expect(AdminReport.render(data)).toContain("**Check fails**");
+  });
+
+  test("(c) a negative legal limit releases nothing", async () => {
+    const { data } = await build({
+      "/v2/accounting/profit_and_loss/summary": () => ({
+        profit_and_loss_summary: { retained_profit_carried_forward: "-50.00" },
+      }),
+    });
+    expect(data.equity.legalLimit).toBe(-50);
+    expect(data.equity.release).toBe(0);
+  });
+
+  test("negative: a negative balance no rate converts makes the check unknown", async () => {
+    const { data } = await build({
+      "/v2/bank_accounts": () => ({
+        bank_accounts: [
+          {
+            currency: "GBP",
+            current_balance: "1000.00",
+            name: "Current",
+            url: A1,
+          },
+          {
+            currency: "USD",
+            current_balance: "-100.00",
+            name: "Dollar",
+            url: A4,
+          },
+        ],
+      }),
+    });
+    expect(data.equity.checkPassed).toBeNull();
+    expect(AdminReport.render(data)).toContain("**Check unknown**");
+  });
+
+  test("negative: a tax row without a balance is refused, not read as zero", async () => {
+    expect(
+      build({
+        "/v2/accounting/balance_sheet": () => ({
+          balance_sheet: {
+            current_liabilities: { accounts: [{ nominal_code: "820" }] },
+          },
+        }),
+      }),
+    ).rejects.toThrow("missing monetary value");
+  });
+
+  test("bank accounts are read across pages", async () => {
+    const page = (n: number) =>
+      Array.from({ length: 100 }, (_, i) => ({
+        currency: "GBP",
+        current_balance: "1.00",
+        name: `Account ${n}-${i}`,
+        url: `${BASE}/bank_accounts/${n}${i}`,
+      }));
+    const { data } = await build({
+      "/v2/bank_accounts": (q: Record<string, unknown>) => ({
+        bank_accounts: q["page"] === 1 ? page(1) : [page(2)[0]],
+      }),
+    });
+    expect(data.balances.rows).toHaveLength(101);
+    expect(data.balances.totalCompany).toBe(101);
+  });
+
+  test("tax due dates: nine months and one day after the period ends", () => {
+    expect(AdminPack.taxDue("2026-08-31")).toBe("2027-06-01");
+    expect(AdminPack.taxDue("2026-03-31")).toBe("2027-01-01");
+    // February has no 30th or 29th in 2027: the day after its last day.
+    expect(AdminPack.taxDue("2026-05-30")).toBe("2027-03-01");
+    expect(AdminPack.taxDue("2026-05-28")).toBe("2027-03-01");
+    expect(AdminPack.taxDue("2026-05-27")).toBe("2027-02-28");
+    // No closed period on record: the day before this one started.
+    expect(
+      AdminPack.nextTax(
+        500,
+        100,
+        { ends_on: "2027-08-31", starts_on: "2026-09-01" },
+        [],
+      ),
+    ).toEqual({ amount: 400, basis: "earlier year", due: "2027-06-01" });
+  });
+
+  test("any unpaid earlier-year tax comes first, however small", () => {
+    const period = { ends_on: "2027-08-31", starts_on: "2026-09-01" };
+    expect(AdminPack.nextTax(200.5, 200, period, [])).toEqual({
+      amount: 0.5,
+      basis: "earlier year",
+      due: "2027-06-01",
+    });
+    expect(AdminPack.nextTax(200, 200, period, []).basis).toBe("this year");
   });
 
   test("negative: no accounting year covering the date stops the pack", async () => {
@@ -537,7 +661,7 @@ describe("AdminPack helpers", () => {
         },
       }),
     ).toEqual({
-      corporationTax: 0,
+      corporationTax: -40,
       directors: [{ name: "907", nominalCode: "907", owed: 5 }],
     });
   });
@@ -570,10 +694,8 @@ describe("AdminReport", () => {
       "## (d) Bank balances",
     ])
       expect(md).toContain(heading);
-    expect(md).toContain(
-      "| **Releasable, the lower of the legal limit and the cash test** | **2,400.00** |",
-    );
-    expect(md).toContain("| Less Corporation Tax (nominal 820) | -300.00 |");
+    expect(md).toContain("| Cash left after that payment | 3,100.00 |");
+    expect(md).toContain("| Less corporation tax due 2027-06-01 | -100.00 |");
     expect(md).toContain(
       "| Personal (personal, not in total) | GBP | 50.00 | 50.00 |",
     );
@@ -603,6 +725,32 @@ describe("AdminReport", () => {
     expect(md).toContain("| None | | | | | | | | |");
     expect(md).toContain("Total by project currency: none.");
     expect(md).not.toContain("No FX rate");
+  });
+
+  test("a past date warns that bank balances are current, not as at that date", async () => {
+    const { data } = await build();
+    expect(AdminReport.render(data)).not.toContain("not on 2026-12-03");
+    const past = AdminReport.render({ ...data, date: "2026-11-30" });
+    expect(past).toContain(
+      "**Bank balances are the feeds' balances when the pack was read, not on 2026-11-30.**",
+    );
+  });
+
+  test("negative: hours with no readable rate are unpriced, not valued at zero", async () => {
+    const { data } = await build({
+      "/v2/projects": () => ({
+        projects: [{ currency: "GBP", name: "Acme project", url: ACME }],
+      }),
+    });
+    const acme = data.forecast.rows.find((r) => r.client === "Acme");
+    expect(acme?.recordedValue).toBeNull();
+    expect(acme?.total).toBeNull();
+    expect(acme?.totalCompany).toBeNull();
+    expect(data.forecast.unpriced).toEqual(["Acme", OTHER]);
+    expect(data.forecast.totalsByCurrency).toEqual({});
+    expect(AdminReport.render(data)).toContain(
+      "No hourly rate could be read for Acme",
+    );
   });
 
   test("money formats with separators and n/a for null", () => {

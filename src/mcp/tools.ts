@@ -176,7 +176,7 @@ export function registerAdminTools(
     {
       annotations: { readOnlyHint: true },
       description:
-        "Read-only. The admin pack for one day as Markdown: (a) bank, invoice, expense and bill activity; (b) the month's billing forecast from recorded hours and the standing rules; (c) equity available, the lower of retained profit and the cash test, with open invoices by due date; (d) every bank balance converted to the company currency. Every section names its sources and read times. Default date: today.",
+        "Read-only. The admin pack for one day as Markdown: (a) bank, invoice, expense and bill activity; (b) the month's billing forecast from recorded hours and the standing rules; (c) equity available: the release is the legal limit (retained profit carried forward), checked against the cash left after the next corporation tax payment (legalLimit, nextTaxDue, nextTaxAmount, cashAfterTax), with open invoices by due date; (d) every bank balance converted to the company currency. Every section names its sources and read times. Default date: today.",
       inputSchema: { date: DATE.optional() },
     },
     async ({ date }) => {

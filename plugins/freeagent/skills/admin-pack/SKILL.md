@@ -35,7 +35,7 @@ It only reads. It writes nothing to FreeAgent and asks no questions.
    reorder the figures, and do not drop the source lines.
 3. Below it, add at most three lines on anything that needs the operator:
    unexplained bank transactions, a currency the FX table could not convert,
-   a negative cash test, or an invoice past its due date.
+   a failed or unknown tax check, or an invoice past its due date.
 
 To save the report to a file, the CLI does the same:
 
@@ -45,12 +45,17 @@ npx -y @lekman/freeagent@latest admin-pack --date 2026-12-03 --out admin-pack.md
 
 ## What the sections mean
 
-| Section              | Holds                                                                                                                                                                                                                                                    |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| (a) Admin activity   | Bank transactions dated in the last three days, or created or explained on the day, with what each was explained as (dividend, transfer, conversion, invoice receipt, fees). Invoices issued or paid, and expenses and bills created or paid, on the day |
-| (b) Month forecast   | Hours recorded this month at each project's `normal_billing_rate` per hour, plus what the standing rules expect on the remaining days. Per client and in total, in the project currency and the company currency                                         |
-| (c) Equity available | The legal limit (retained profit carried forward for the accounting year), the cash test (cash less Corporation Tax and amounts owed to directors), open invoices by due date, and the releasable amount: the lower of the two                           |
-| (d) Bank balances    | Every bank account's balance and currency, converted to the company currency, with the time the feed last updated it                                                                                                                                     |
+| Section              | Holds                                                                                                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (a) Admin activity   | Bank transactions dated in the last three days, or created or explained on the day, with what each was explained as (dividend, transfer, conversion, invoice receipt, fees). Invoices issued or paid, and expenses and bills created or paid, on the day      |
+| (b) Month forecast   | Hours recorded this month at each project's `normal_billing_rate` per hour, plus what the standing rules expect on the remaining days. Per client and in total, in the project currency and the company currency                                              |
+| (c) Equity available | The release is the legal limit (retained profit carried forward for the accounting year). The check: cash today, less owed to directors, less the release, plus open invoices due by the next corporation tax date, less that tax. Flagged only when negative |
+| (d) Bank balances    | Every bank account's balance and currency, converted to the company currency, with the time the feed last updated it                                                                                                                                          |
+
+The equity rule in (c) is the operator's decision of 2026-12-03. The next
+corporation tax is the earlier year's unpaid tax when the 820 liability
+exceeds this year's P&L estimate, otherwise this year's estimate. Either is
+due nine months and one day after its accounting period ends.
 
 Converted figures use the day's market rate from a public currency table, not
 the rate the ledger booked, and the report says which table and date it used.

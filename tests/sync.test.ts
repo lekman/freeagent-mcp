@@ -109,6 +109,12 @@ describe("Config rules", () => {
     [{ Acme: { hoursPerDay: 4, overrides: { tomorrow: 2 } } }, "override"],
     [{ Acme: { hoursPerDay: 4, tasksClient: 7 } }, "`tasksClient` must be"],
     [{ Acme: { adHoc: true, defaultComment: [] } }, "`defaultComment` must"],
+    [{ Acme: { from: "2026-02-31", hoursPerDay: 4 } }, "`from` must be"],
+    [{ Acme: { hoursPerDay: 4, overrides: { "2026-13-01": 2 } } }, "override"],
+    [
+      { Acme: { hoursPerDay: 4 }, acme: { hoursPerDay: 6 } },
+      "repeats another rule's label",
+    ],
   ])("negative: rules %j is rejected", (rules, message) => {
     expect(() => Config.parse({ ...base, rules })).toThrow(message);
   });
@@ -618,6 +624,38 @@ describe("TimesheetSync", () => {
     expect(r.readBack?.mismatches).toEqual([
       "Acme 2026-12-03: 6h not read back",
     ]);
+  });
+
+  test("negative: another user's slip is neither counted nor described", async () => {
+    const theirs = {
+      dated_on: "2026-12-01",
+      hours: "3.00",
+      project: ACME,
+      url: SLIP(4),
+      user: "https://api.freeagent.com/v2/users/2",
+    };
+    const config: FinanceConfig = {
+      ...CONFIG,
+      rules: {
+        Acme: { defaultComment: "Acme: delivery work", hoursPerDay: 4 },
+      },
+    };
+    const { sync } = build([OK({ timeslips: [theirs] })], config);
+    const r = await sync.run({
+      dryRun: true,
+      from: "2026-12-01",
+      to: "2026-12-01",
+    });
+    expect(r.conflicts).toEqual([]);
+    expect(r.created).toEqual([
+      {
+        client: "Acme",
+        comment: "Acme: delivery work",
+        date: "2026-12-01",
+        hours: 4,
+      },
+    ]);
+    expect(r.described.map((d) => d.url)).toEqual([undefined]);
   });
 
   test("negative: a reversed range is refused before any call", async () => {

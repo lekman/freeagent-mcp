@@ -318,10 +318,15 @@ read:
 - **(b) Month forecast**: recorded hours at each project's
   `normal_billing_rate`, plus the standing rules' estimate for the rest of the
   month, per client and in total.
-- **(c) Equity available**: the lower of the legal limit (retained profit
-  carried forward for the accounting year) and the cash test (cash less
-  Corporation Tax, nominal 820, and amounts owed to directors, 905-x and
-  907-x), with open invoices by due date.
+- **(c) Equity available**: the release is the legal limit, the retained
+  profit carried forward for the accounting year. It is checked against the
+  next corporation tax payment: cash today, less amounts owed to directors
+  (905-x and 907-x in credit), less the release, plus open invoices due on or
+  before the tax date, less the tax. Only a negative result is flagged. The
+  next tax is the earlier year's unpaid tax when the 820 liability exceeds
+  this year's P&L estimate (the difference, due nine months and a day after
+  the earlier year ends), otherwise this year's estimate, due the same way
+  after this year ends.
 - **(d) Bank balances**: every account in its currency and in the company
   currency, with the feed's last update.
 
