@@ -2,10 +2,11 @@
 name: timesheets
 description: |
   Records billable hours in FreeAgent as timeslips, and reports what is already logged.
-  Spreads a weekly total across working days, reconciles against what FreeAgent already
-  holds, and writes only after showing the grid and getting a yes.
+  Hours the standing rules in finance.json cover are written by timesheets_sync with no
+  grid gate. Any other hours are spread across working days, reconciled against what
+  FreeAgent already holds, and written only after showing the grid and getting a yes.
   Triggers: "log my time", "log 40 hours for X this week", "timesheets", "have I done
-  my timesheets", "book hours", "fill in my time".
+  my timesheets", "book hours", "fill in my time", "sync my timesheets".
 ---
 
 # FreeAgent Timesheets
@@ -16,8 +17,59 @@ Turns "40 hours each for Acme and Globex this week" into timeslips, and answers
 The judgement — which week, which clients, how many hours — is Claude's. The API
 work is the plugin's `freeagent` MCP server, which is deterministic and refuses
 rather than guesses. Its tools are `timesheets_show`, `timesheets_plan`,
-`timesheets_apply` and `timesheets_describe`.
-**Nothing is written without the grid being shown and approved.**
+`timesheets_apply`, `timesheets_describe` and `timesheets_sync`.
+
+**Hours the standing rules cover are written without a grid** (see Standing
+rules, below). The operator decided this on 2026-12-03. **Every other hour is
+written only after the grid is shown and approved.**
+
+## Standing rules
+
+`~/.config/freeagent/finance.json` can hold a `rules` object, one entry per
+client label (the schema is in the README). A rule is the operator's advance
+approval for routine hours, such as "4 hours a day for Acme from 1 December".
+
+**When the request is covered by `rules`, call `timesheets_sync` and do not
+show a grid.** This includes a handoff from another session, such as
+Commander, that asks for the timesheets to be done or brought up to date.
+A request is covered when every client and day it names has a rule that is
+not `adHoc`, or when it names no hours at all ("do my timesheets", "sync my
+time").
+
+1. Call `timesheets_sync` with no arguments for the first of the month to
+   today, or with `from` and `to` for another range. It returns a report.
+2. Report the result in a few lines: slips created and their hours, hours
+   changed by an override, conflicts, descriptions written (from evidence, or
+   the fallback `defaultComment`), and slips still without a description.
+3. **Conflicts are the operator's.** A recorded day that differs from the
+   plain rule is left alone. List each one with the recorded and expected
+   hours and ask what to do. Do not fix it with `timesheets_apply`.
+4. A `readBack.mismatches` entry means a write did not show up when read back.
+   Say so first, and do not report the month as done.
+5. Descriptions marked `fallback` came from `defaultComment` because the task
+   database had nothing for the day. Name those days, so the operator can add
+   detail with `timesheets_describe`.
+
+What `timesheets_sync` does, so the report can be read correctly:
+
+- It creates a slip on a day the rule covers when none is recorded.
+- It changes recorded hours only to match a named-day `override`, which is
+  the operator's explicit instruction for that date. An override of 0 never
+  deletes a slip; a recorded slip on that day is a conflict.
+- It never deletes a slip and never replaces a comment.
+- It describes every slip in the range that has no comment, from
+  `tasks report` for the rule's `tasksClient`, falling back to
+  `defaultComment`.
+- `adHoc` clients get no generated hours. Their slips are still described.
+- `dryRun: true` returns the same report and writes nothing. Use it when the
+  operator asks what a sync would do.
+
+**The gate stays for everything else.** Hours for a client with no rule, an
+`adHoc` client, a day outside a rule's `from`/`until`, or hours that differ
+from the rule ("log 6 hours for Acme today" when the rule says 4) go through
+Steps 1 to 6 below, with the grid shown and approved. To make such a change
+standing, the operator adds an override to `finance.json`; this skill does not
+edit that file.
 
 ## Prerequisites
 
@@ -189,11 +241,20 @@ is a wrong timesheet that looks right.
 
 ## Invariants (do not weaken)
 
-- **Never write without showing the grid first.** The request is not the approval.
-- **Never overwrite a recorded day.** Conflicts are reported and left alone.
+- **Never write without showing the grid first, except for hours the standing
+  rules cover.** By the operator's decision of 2026-12-03, `timesheets_sync`
+  writes the hours that `rules` in `finance.json` cover with no grid gate.
+  Every other hour needs the grid and an explicit yes. The request is not the
+  approval. Widen the rules only on the operator's instruction.
+- **Never overwrite a recorded day**, except to set the hours a named-day
+  override in `rules` gives for that date. A day that differs from the plain
+  rule is a conflict, reported and left alone. Never delete a slip, and never
+  replace a comment.
 - **Never guess a client.** An unmapped label halts before any network call. There is
   no fallback project and no fuzzy matching.
 - **Never infer the week in silence.** State the resolved dates and confirm.
+  A standing-rules sync is exempt: its range is the first of the month to
+  today unless the request names one, and the report states it.
 - **Verify by reading back**, not from the write call's return value.
 - **Never finish without descriptions.** Every timeslip carries a
   description of the day's work before the week is reported as done.

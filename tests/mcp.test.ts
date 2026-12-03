@@ -6,9 +6,16 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { AdminPack, AdminPackData } from "../src/admin";
+
 import { FreeAgentClient } from "../src/client";
-import { loadEnvFile, registerTimesheetTools } from "../src/mcp";
-import { TimesheetWriter } from "../src/timesheets";
+import { WorkEvidence } from "../src/evidence";
+import {
+  loadEnvFile,
+  registerAdminTools,
+  registerTimesheetTools,
+} from "../src/mcp";
+import { TimesheetSync, TimesheetWriter } from "../src/timesheets";
 import { HttpMock } from "./mocks/http.mock";
 import { TokenStoreMock } from "./mocks/token-store.mock";
 
@@ -17,8 +24,44 @@ const OK = (body: unknown) => ({ body: JSON.stringify(body), status: 200 });
 const CONFIG = {
   clients: { Acme: { project: "https://p/acme", task: "https://t/acme" } },
   holidays: [] as string[],
+  rules: { Acme: { defaultComment: "Acme: delivery work", hoursPerDay: 4 } },
   user: "https://api.freeagent.com/v2/users/1",
   workingDays: [1, 2, 3, 4, 5],
+};
+const PACK_DATES: string[] = [];
+const PACK: AdminPackData = {
+  activity: {
+    bills: [],
+    conversions: [],
+    expenses: [],
+    invoices: [],
+    transactions: [],
+    windowFrom: "2026-12-01",
+  },
+  balances: { rows: [], totalCompany: 0 },
+  companyCurrency: "GBP",
+  date: "2026-12-03",
+  equity: {
+    accountingYear: { endsOn: "2027-08-31", startsOn: "2026-09-01" },
+    cash: 0,
+    cashTest: 0,
+    corporationTax: 0,
+    directors: [],
+    legalLimit: 0,
+    releasable: 0,
+    schedule: [],
+  },
+  forecast: {
+    monthEnd: "2026-12-31",
+    monthStart: "2026-12-01",
+    rows: [],
+    totalCompany: 0,
+    totalsByCurrency: {},
+  },
+  fx: { date: "2026-12-02", url: "https://fx.test/gbp.json" },
+  generatedAt: "2026-12-03T19:00:00Z",
+  sources: [],
+  unconverted: [],
 };
 
 async function connect(responses: { body: string; status: number }[]) {
@@ -31,7 +74,20 @@ async function connect(responses: { body: string; status: number }[]) {
   });
   const server = new McpServer({ name: "freeagent", version: "test" });
   registerTimesheetTools(server, {
+    sync: () =>
+      new TimesheetSync(api, CONFIG, new WorkEvidence(async () => "{}")),
+    today: () => "2026-12-03",
     writer: () => new TimesheetWriter(api, CONFIG),
+  });
+  registerAdminTools(server, {
+    pack: () =>
+      ({
+        build: async (date: string) => {
+          PACK_DATES.push(date);
+          return PACK;
+        },
+      }) as unknown as AdminPack,
+    today: () => "2026-12-03",
   });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "test" });
@@ -41,24 +97,90 @@ async function connect(responses: { body: string; status: number }[]) {
     const content = r.content as { text: string }[];
     return { body: JSON.parse(content[0]?.text ?? "null"), isError: r.isError };
   };
-  return { call, client, http };
+  const raw = async (name: string, args: Record<string, unknown>) => {
+    const r = await client.callTool({ arguments: args, name });
+    return (r.content as { text: string }[])[0]?.text ?? "";
+  };
+  return { call, client, http, raw };
 }
 
 describe("MCP timesheet tools", () => {
-  test("lists the four tools, with show and plan read-only", async () => {
+  test("lists the tools, with show, plan and admin_pack read-only", async () => {
     const { client } = await connect([]);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "admin_pack",
       "timesheets_apply",
       "timesheets_describe",
       "timesheets_plan",
       "timesheets_show",
+      "timesheets_sync",
     ]);
     const ro = tools.filter((t) => t.annotations?.readOnlyHint);
     expect(ro.map((t) => t.name).sort()).toEqual([
+      "admin_pack",
       "timesheets_plan",
       "timesheets_show",
     ]);
+  });
+
+  test("sync defaults to the first of the month to today and writes rule hours", async () => {
+    const { call, http } = await connect([
+      OK({ timeslips: [] }),
+      ...Array.from({ length: 3 }, () => OK({ timeslip: {} })),
+      OK({
+        timeslips: ["01", "02", "03"].map((d) => ({
+          comment: "Acme: delivery work",
+          dated_on: `2026-12-${d}`,
+          hours: "4.00",
+          project: "https://p/acme",
+        })),
+      }),
+    ]);
+    const r = await call("timesheets_sync", {});
+    expect(r.isError).toBeFalsy();
+    expect(r.body.from).toBe("2026-12-01");
+    expect(r.body.to).toBe("2026-12-03");
+    expect(r.body.created).toHaveLength(3);
+    expect(
+      r.body.described.every(
+        (d: { source: string }) => d.source === "fallback",
+      ),
+    ).toBe(true);
+    expect(http.requests.filter((q) => q.method === "POST")).toHaveLength(3);
+  });
+
+  test("negative: sync dry run writes nothing", async () => {
+    const { call, http } = await connect([OK({ timeslips: [] })]);
+    const r = await call("timesheets_sync", {
+      dryRun: true,
+      from: "2026-12-01",
+      to: "2026-12-01",
+    });
+    expect(r.body.dryRun).toBe(true);
+    expect(r.body.created).toHaveLength(1);
+    expect(http.requests.every((q) => q.method === "GET")).toBe(true);
+  });
+
+  test("negative: sync is a tool error when the read-back misses a write", async () => {
+    const { call } = await connect([
+      OK({ timeslips: [] }),
+      OK({ timeslip: {} }),
+      OK({ timeslips: [] }),
+    ]);
+    const r = await call("timesheets_sync", {
+      from: "2026-12-01",
+      to: "2026-12-01",
+    });
+    expect(r.isError).toBe(true);
+    expect(r.body.readBack.mismatches).toHaveLength(1);
+  });
+
+  test("admin_pack renders Markdown for today, or the date given", async () => {
+    const { raw } = await connect([]);
+    expect(await raw("admin_pack", {})).toContain("# Admin pack, 2026-12-03");
+    await raw("admin_pack", { date: "2026-11-30" });
+    expect(PACK_DATES).toEqual(["2026-12-03", "2026-11-30"]);
   });
 
   test("show reports the timeslips without a description", async () => {
