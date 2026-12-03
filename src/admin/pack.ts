@@ -280,7 +280,7 @@ export class AdminPack {
     periods: { ends_on: string; starts_on: string }[],
   ): { amount: number; basis: "earlier year" | "this year"; due: string } {
     const earlier = Money.round(liability - estimate);
-    if (earlier > 0.5) {
+    if (earlier > 0) {
       const closed = periods
         .map((p) => p.ends_on)
         .filter((end) => end < period.starts_on)
@@ -319,12 +319,18 @@ export class AdminPack {
    * 1 June 2027.
    */
   static taxDue(periodEnd: string): string {
-    const start = AdminPack.addDays(periodEnd, 1);
-    const [y, m, d] = start.split("-").map(Number) as [number, number, number];
+    // Nine months after the end, held to the last day of a shorter month,
+    // then one day more: a period ending 30 May pays on 1 March.
+    const [y, m, d] = periodEnd.split("-").map(Number) as [
+      number,
+      number,
+      number,
+    ];
     const last = new Date(Date.UTC(y, m - 1 + 10, 0)).getUTCDate();
-    return new Date(Date.UTC(y, m - 1 + 9, Math.min(d, last)))
+    const nine = new Date(Date.UTC(y, m - 1 + 9, Math.min(d, last)))
       .toISOString()
       .slice(0, 10);
+    return AdminPack.addDays(nine, 1);
   }
 
   /** An activity row for an invoice, expense or bill. */

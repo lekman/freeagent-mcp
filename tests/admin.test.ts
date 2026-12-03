@@ -456,7 +456,10 @@ describe("AdminPack calculations", () => {
   test("tax due dates: nine months and one day after the period ends", () => {
     expect(AdminPack.taxDue("2026-08-31")).toBe("2027-06-01");
     expect(AdminPack.taxDue("2026-03-31")).toBe("2027-01-01");
-    expect(AdminPack.taxDue("2026-05-30")).toBe("2027-02-28");
+    // February has no 30th or 29th in 2027: the day after its last day.
+    expect(AdminPack.taxDue("2026-05-30")).toBe("2027-03-01");
+    expect(AdminPack.taxDue("2026-05-28")).toBe("2027-03-01");
+    expect(AdminPack.taxDue("2026-05-27")).toBe("2027-02-28");
     // No closed period on record: the day before this one started.
     expect(
       AdminPack.nextTax(
@@ -466,6 +469,16 @@ describe("AdminPack calculations", () => {
         [],
       ),
     ).toEqual({ amount: 400, basis: "earlier year", due: "2027-06-01" });
+  });
+
+  test("any unpaid earlier-year tax comes first, however small", () => {
+    const period = { ends_on: "2027-08-31", starts_on: "2026-09-01" };
+    expect(AdminPack.nextTax(200.5, 200, period, [])).toEqual({
+      amount: 0.5,
+      basis: "earlier year",
+      due: "2027-06-01",
+    });
+    expect(AdminPack.nextTax(200, 200, period, []).basis).toBe("this year");
   });
 
   test("negative: no accounting year covering the date stops the pack", async () => {
