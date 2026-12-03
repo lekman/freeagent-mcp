@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/lekman/freeagent-mcp/compare/v1.3.0...v1.4.0) (2026-12-03)
+
+
+### Features
+
+* standing-rules timesheet sync and the evening admin pack ([#8](https://github.com/lekman/freeagent-mcp/issues/8)) ([90a3982](https://github.com/lekman/freeagent-mcp/commit/90a3982f6534549c433ece839ebbd3d126b0e4a6))
+
 ## [1.3.0](https://github.com/lekman/freeagent-mcp/compare/v1.2.2...v1.3.0) (2026-11-30)
 
 
