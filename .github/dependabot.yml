@@ -5,7 +5,9 @@ updates:
   - package-ecosystem: "bun"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "cron"
+      cronjob: "15 23 */3 * *"
+      timezone: "Europe/London"
     commit-message:
       # Conventional prefix so Release Please files these under Fixes rather
       # than ignoring them.
