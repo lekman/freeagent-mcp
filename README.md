@@ -350,13 +350,13 @@ masked in bank descriptions.
 
 `~/.config/freeagent/finance.json` (timesheets only):
 
-| Key           | Required | Default       | Purpose                                                                        |
-| ------------- | -------- | ------------- | ------------------------------------------------------------------------------ |
-| `user`        | yes      | —             | Claimant URI that timeslips are written against                                |
-| `clients`     | yes      | —             | Label to `{ project, task }` URIs. Both are required; there is no default task |
-| `workingDays` | no       | `[1,2,3,4,5]` | ISO weekdays worked, 1 = Monday                                                |
-| `holidays`    | no       | `[]`          | Dates never worked, `YYYY-MM-DD`. Hours redistribute across the remaining days |
-| `rules`       | no       | none          | Standing rules per client label, below                                         |
+| Key           | Required | Default       | Purpose                                                                                                                                                                |
+| ------------- | -------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user`        | yes      | —             | Claimant URI that timeslips are written against                                                                                                                        |
+| `clients`     | yes      | —             | Label to `{ project, task }` URIs. Both are required; there is no default task                                                                                         |
+| `workingDays` | no       | `[1,2,3,4,5]` | ISO weekdays worked, 1 = Monday                                                                                                                                        |
+| `holidays`    | no       | `[]`          | Dates never worked: `YYYY-MM-DD`, or `{"from": "YYYY-MM-DD", "until": "YYYY-MM-DD"}` for a range with both days included. Hours redistribute across the remaining days |
+| `rules`       | no       | none          | Standing rules per client label, below                                                                                                                                 |
 
 Client matching is exact and case-insensitive. An unknown label is an error
 naming what _is_ configured — never a guess at the nearest match.
@@ -368,6 +368,7 @@ Each entry in `rules`:
 | `hoursPerDay`    | yes, unless `adHoc` | —       | Hours on each working day the rule covers. Weekends (`workingDays`) and `holidays` get none                                                           |
 | `from`           | no                  | open    | First day covered, `YYYY-MM-DD`                                                                                                                       |
 | `until`          | no                  | open    | Last day covered, inclusive. `null` means open                                                                                                        |
+| `holidays`       | no                  | `[]`    | This client's own days off, on top of the global `holidays`, in the same form. Sync and the forecast expect no hours on them                          |
 | `overrides`      | no                  | `{}`    | `YYYY-MM-DD` to hours, replacing the day's hours. `0` means no slip. Applies on any day, including weekends, holidays and days outside `from`/`until` |
 | `tasksClient`    | no                  | —       | Client id in the `tasks` CLI, the evidence for descriptions                                                                                           |
 | `defaultComment` | no                  | —       | Description used when there is no evidence for a day                                                                                                  |
