@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/lekman/freeagent-mcp/compare/v1.5.0...v1.6.0) (2026-12-15)
+
+
+### Features
+
+* **config:** per-client holidays and holiday ranges ([#13](https://github.com/lekman/freeagent-mcp/issues/13)) ([9610760](https://github.com/lekman/freeagent-mcp/commit/9610760efacf13b2b1e3f16251df6fbee008535e))
+
 ## [1.5.0](https://github.com/lekman/freeagent-mcp/compare/v1.4.0...v1.5.0) (2026-12-03)
 
 
