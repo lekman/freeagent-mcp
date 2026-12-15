@@ -49,7 +49,13 @@ export class Timesheets {
     hours: number,
     existing: Timeslip[],
   ): TimesheetPlan {
-    const holidays = new Set(config.holidays);
+    // The client's own days off count as holidays too. The rule is matched
+    // like Rules.ruleFor, inlined because rules.ts imports this module.
+    const wanted = client.trim().toLowerCase();
+    const rule = Object.entries(config.rules ?? {}).find(
+      ([name]) => name.trim().toLowerCase() === wanted,
+    )?.[1];
+    const holidays = new Set([...config.holidays, ...(rule?.holidays ?? [])]);
     const working: string[] = [];
     const skipped: TimesheetPlan["skipped"] = [];
     for (const date of Timesheets.dateRange(from, to)) {

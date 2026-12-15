@@ -199,6 +199,104 @@ describe("Config.clientMapping", () => {
     ).toEqual(["2026-12-25"]);
   });
 
+  test("a holiday range expands to every day in it, both ends included", () => {
+    expect(
+      Config.parse({
+        user: "u",
+        clients: {},
+        holidays: [
+          "2027-01-05",
+          { from: "2026-12-31", until: "2027-01-02" },
+          "2027-01-01",
+        ],
+      }).holidays,
+    ).toEqual(["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-05"]);
+  });
+
+  test("negative: a holiday that is neither a date nor a range stops the config", () => {
+    for (const bad of [
+      "2026-02-31",
+      { from: "2026-12-21" },
+      { from: "2026-12-21", until: "soon" },
+      42,
+    ])
+      expect(() =>
+        Config.parse({ user: "u", clients: {}, holidays: [bad] }),
+      ).toThrow("must be YYYY-MM-DD or");
+  });
+
+  test("negative: a range that ends before it starts, or runs past a year, stops the config", () => {
+    expect(() =>
+      Config.parse({
+        user: "u",
+        clients: {},
+        holidays: [{ from: "2026-12-22", until: "2026-12-21" }],
+      }),
+    ).toThrow("ends before it starts");
+    expect(() =>
+      Config.parse({
+        user: "u",
+        clients: {},
+        holidays: [{ from: "2026-01-01", until: "2027-01-02" }],
+      }),
+    ).toThrow("longer than 366 days");
+  });
+
+  test("negative: a holidays value that is not a list stops the config", () => {
+    expect(() =>
+      Config.parse({ user: "u", clients: {}, holidays: "2026-12-25" }),
+    ).toThrow("`holidays` must be a list");
+  });
+
+  test("a rule's own holidays are parsed and ranges expanded", () => {
+    const parsed = Config.parse({
+      user: "u",
+      clients: { Acme: { project: "p", task: "t" } },
+      rules: {
+        Acme: {
+          hoursPerDay: 8,
+          holidays: ["2026-12-18", { from: "2026-12-21", until: "2026-12-22" }],
+        },
+      },
+    });
+    expect(parsed.rules?.Acme?.holidays).toEqual([
+      "2026-12-18",
+      "2026-12-21",
+      "2026-12-22",
+    ]);
+  });
+
+  test("negative: a bad date in a rule's holidays names the rule", () => {
+    expect(() =>
+      Config.parse({
+        user: "u",
+        clients: { Acme: { project: "p", task: "t" } },
+        rules: { Acme: { hoursPerDay: 8, holidays: ["2026-13-01"] } },
+      }),
+    ).toThrow('rule "Acme": holiday');
+  });
+
+  test("a client's own holidays are skipped when its hours are spread", () => {
+    const withRule = {
+      ...CONFIG,
+      rules: { acme: { hoursPerDay: 8, holidays: ["2026-08-20"] } },
+    };
+    const p = Timesheets.plan(
+      withRule,
+      "Acme",
+      "https://p/acme",
+      "https://t/acme",
+      "2026-08-17",
+      "2026-08-23",
+      40,
+      [],
+    );
+    expect(p.toCreate).toHaveLength(4);
+    expect(p.skipped.find((s) => s.date === "2026-08-20")?.reason).toBe(
+      "holiday",
+    );
+  });
+
   test("negative: an empty working-day list falls back rather than booking nothing", () => {
     expect(
       Config.parse({ user: "u", clients: {}, workingDays: [] }).workingDays,

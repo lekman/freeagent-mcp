@@ -1,7 +1,15 @@
-import type { ClientMapping, ClientRule, FinanceConfig } from "./types.ts";
+import type {
+  ClientMapping,
+  ClientRule,
+  FinanceConfig,
+  HolidayEntry,
+} from "./types.ts";
 
 const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 86_400_000;
+/** The longest holiday range accepted; a longer one is most likely a typo. */
+const MAX_RANGE_DAYS = 366;
 
 /**
  * Validation for the operator config.
@@ -74,7 +82,7 @@ export class Config {
     const rules = Config.parseRules(candidate.rules, clients);
     return {
       clients,
-      holidays: Array.isArray(candidate.holidays) ? candidate.holidays : [],
+      holidays: Config.parseHolidays(candidate.holidays, "finance.json"),
       ...(rules ? { rules } : {}),
       user: candidate.user,
       workingDays:
@@ -82,6 +90,48 @@ export class Config {
           ? candidate.workingDays
           : DEFAULT_WORKING_DAYS,
     };
+  }
+
+  /**
+   * A holiday list as finance.json writes it, as sorted unique dates. Each
+   * entry is a date or a `{from, until}` range with both days included. A
+   * list that cannot be read exactly stops the config, because a skipped
+   * holiday books hours on a day off. Absent means no holidays.
+   */
+  static parseHolidays(raw: unknown, where: string): string[] {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw))
+      throw new Error(`${where}: \`holidays\` must be a list`);
+    const dates = new Set<string>();
+    for (const entry of raw as HolidayEntry[]) {
+      if (Config.isDate(entry)) {
+        dates.add(entry);
+        continue;
+      }
+      const range = entry as { from?: unknown; until?: unknown };
+      if (
+        typeof entry !== "object" ||
+        entry === null ||
+        !Config.isDate(range.from) ||
+        !Config.isDate(range.until)
+      )
+        throw new Error(
+          `${where}: holiday ${JSON.stringify(entry)} must be YYYY-MM-DD or {"from": "YYYY-MM-DD", "until": "YYYY-MM-DD"}`,
+        );
+      const from = Date.parse(`${range.from}T00:00:00Z`);
+      const until = Date.parse(`${range.until}T00:00:00Z`);
+      if (until < from)
+        throw new Error(
+          `${where}: holiday range ${range.from} to ${range.until} ends before it starts`,
+        );
+      if ((until - from) / DAY_MS >= MAX_RANGE_DAYS)
+        throw new Error(
+          `${where}: holiday range ${range.from} to ${range.until} is longer than ${MAX_RANGE_DAYS} days`,
+        );
+      for (let t = from; t <= until; t += DAY_MS)
+        dates.add(new Date(t).toISOString().slice(0, 10));
+    }
+    return [...dates].sort();
   }
 
   /**
@@ -104,6 +154,7 @@ export class Config {
       Object.keys(clients).map((l) => l.trim().toLowerCase()),
     );
     const seen = new Set<string>();
+    const parsed: Record<string, ClientRule> = {};
     for (const [label, value] of Object.entries(raw)) {
       const where = `finance.json: rule "${label}"`;
       if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -147,7 +198,11 @@ export class Config {
         if (rule[key] !== undefined && typeof rule[key] !== "string")
           throw new Error(`${where}: \`${key}\` must be a string`);
       }
+      parsed[label] =
+        rule.holidays === undefined
+          ? rule
+          : { ...rule, holidays: Config.parseHolidays(rule.holidays, where) };
     }
-    return raw as Record<string, ClientRule>;
+    return parsed;
   }
 }

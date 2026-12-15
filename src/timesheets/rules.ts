@@ -15,7 +15,8 @@ export interface ExpectedHours {
  *
  * A rule is the operator's advance instruction for routine hours, so it is
  * evaluated here against fixed inputs where every case can be tested: the
- * bounds, the working days, the holidays and the named-day overrides.
+ * bounds, the working days, the holidays (global and the rule's own) and the
+ * named-day overrides.
  */
 export class Rules {
   /**
@@ -34,7 +35,8 @@ export class Rules {
     if (override !== undefined) return { hours: override, source: "override" };
     if (rule.from && date < rule.from) return null;
     if (rule.until && date > rule.until) return null;
-    if (config.holidays.includes(date)) return { hours: 0, source: "rule" };
+    if (config.holidays.includes(date) || rule.holidays?.includes(date))
+      return { hours: 0, source: "rule" };
     if (!config.workingDays.includes(Timesheets.isoWeekday(date)))
       return { hours: 0, source: "rule" };
     return { hours: rule.hoursPerDay ?? 0, source: "rule" };
