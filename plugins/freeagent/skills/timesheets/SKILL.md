@@ -201,8 +201,10 @@ Evenly across working days, with any remainder on the earliest days, to two deci
 **The parts always sum to the whole** — these hours are billed, so a rounding leak is a
 billing error.
 
-Working days and holidays come from config (`workingDays`, `holidays`, and the client
-rule's own `holidays`; any of them can list `{"from", "until"}` ranges). A holiday inside
+Working days and holidays come from config. `workingDays` lists ISO weekdays, 1 to 7.
+`holidays`, and the client rule's own `holidays`, list dates or `{"from", "until"}`
+ranges; only these two lists take ranges. A client holiday that the rule gives an
+override stays a working day. A holiday inside
 the window is skipped and its hours land on the remaining days, so 40h over a four-day
 week is 10h a day, not 8h and a missing Friday.
 

@@ -276,6 +276,34 @@ describe("Config.clientMapping", () => {
     ).toThrow('rule "Acme": holiday');
   });
 
+  test("a client's holiday with an override stays a working day", () => {
+    const withRule = {
+      ...CONFIG,
+      rules: {
+        acme: {
+          holidays: ["2026-08-19", "2026-08-20"],
+          hoursPerDay: 8,
+          overrides: { "2026-08-20": 8 },
+        },
+      },
+    };
+    const p = Timesheets.plan(
+      withRule,
+      "Acme",
+      "https://p/acme",
+      "https://t/acme",
+      "2026-08-17",
+      "2026-08-23",
+      40,
+      [],
+    );
+    expect(p.toCreate.map((s) => s.dated_on)).toContain("2026-08-20");
+    expect(p.toCreate).toHaveLength(4);
+    expect(p.skipped.find((s) => s.date === "2026-08-19")?.reason).toBe(
+      "holiday",
+    );
+  });
+
   test("a client's own holidays are skipped when its hours are spread", () => {
     const withRule = {
       ...CONFIG,
