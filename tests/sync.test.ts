@@ -138,6 +138,31 @@ describe("Rules", () => {
     expect(at("2026-12-06")).toEqual({ hours: 0, source: "rule" });
   });
 
+  test("a rule's own holiday expects no hours, and only for that rule", () => {
+    const off = { ...acme, holidays: ["2026-12-07"] };
+    expect(Rules.expected(CONFIG, off, "2026-12-07")).toEqual({
+      hours: 0,
+      source: "rule",
+    });
+    expect(at("2026-12-07")).toEqual({ hours: 4, source: "rule" });
+    // 1, 2 at 4h; 3 at 6h; 4 holiday; 5 at 2h; 6 Sunday; 7 the rule's holiday.
+    expect(Rules.expectedTotal(CONFIG, off, "2026-12-01", "2026-12-07")).toBe(
+      16,
+    );
+  });
+
+  test("an override still wins on a rule's own holiday", () => {
+    const off = {
+      ...acme,
+      holidays: ["2026-12-07"],
+      overrides: { "2026-12-07": 1 },
+    };
+    expect(Rules.expected(CONFIG, off, "2026-12-07")).toEqual({
+      hours: 1,
+      source: "override",
+    });
+  });
+
   test("outside from and until the rule says nothing", () => {
     expect(at("2026-11-30")).toBeNull();
     const bounded = { ...acme, until: "2026-12-02" };

@@ -18,6 +18,12 @@ export interface ClientRule {
   adHoc?: boolean;
   /** Comment used when no evidence exists for a day. */
   defaultComment?: string;
+  /**
+   * Days this client is not worked, on top of the global `holidays`. In
+   * finance.json each entry is a date or a `{from, until}` range; after
+   * parsing it is the list of dates, YYYY-MM-DD, ranges expanded.
+   */
+  holidays?: string[];
   /** First day the rule covers, YYYY-MM-DD. Absent means no lower bound. */
   from?: string;
   /** Hours on each working day the rule covers. Required unless `adHoc`. */
@@ -34,11 +40,18 @@ export interface ClientRule {
   until?: string | null;
 }
 
+/** One holiday entry as finance.json writes it: a date, or a range of dates. */
+export type HolidayEntry = string | { from: string; until: string };
+
 /** Operator configuration, read from outside the repo. */
 export interface FinanceConfig {
   /** Client label (as typed by the operator) to its URIs. */
   clients: Record<string, ClientMapping>;
-  /** Dates that are never worked, YYYY-MM-DD. */
+  /**
+   * Dates that are never worked, YYYY-MM-DD. In finance.json each entry is a
+   * date or a `{from, until}` range, both days included; after parsing it is
+   * the list of dates, ranges expanded.
+   */
   holidays: string[];
   /** Standing rules per client label. Empty when none are configured. */
   rules?: Record<string, ClientRule>;
