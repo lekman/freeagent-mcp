@@ -27,6 +27,27 @@ interface InvoiceWithItems {
   status?: string;
 }
 
+/** The task attributes that decide the price of a slip. */
+interface Task {
+  billing_period?: string;
+  billing_rate?: string;
+  is_billable?: boolean;
+}
+
+/** An entry of the invoice list, as far as the duplicate check reads it. */
+interface ExistingInvoice {
+  comments?: string;
+  project?: string;
+  reference?: string;
+  url?: string;
+}
+
+/** The reference suffix of an expenses invoice, which shares the Period line. */
+const EXPENSES_SUFFIX = "-EXP";
+
+/** The Period text in an hours invoice's comments. */
+const period = (month: string) => `Period: ${month.replace("-", "/")}`;
+
 /** Hours and money in hundredths, so sums carry no float drift. */
 const hundredths = (value: number) => Math.round(value * 100);
 
@@ -41,7 +62,7 @@ export class HoursBilling {
     const problems: string[] = [];
     let total = 0;
     for (const slip of slips) {
-      const name = HoursBilling.name(slip);
+      const name = HoursBilling.label(slip);
       const month = (slip.dated_on ?? "").slice(0, 7);
       if (month === "") problems.push(`${name}: the slip has no date`);
       else if (month < expected.month)
@@ -52,6 +73,7 @@ export class HoursBilling {
         problems.push(
           `${name}: unbilled slip from after ${expected.month}. Stop`,
         );
+      if (!slip.task) problems.push(`${name}: the slip has no task`);
       if (!(slip.comment ?? "").trim())
         problems.push(`${name}: the slip has no description`);
       const hours = Number(slip.hours || Number.NaN);
@@ -75,6 +97,61 @@ export class HoursBilling {
       })),
       totalHours: total / 100,
     };
+  }
+
+  /** Why an invoice may not carry this date for this month. */
+  static checkDate(datedOn: string, month: string): string[] {
+    const date = new Date(`${datedOn}T00:00:00Z`);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(datedOn) ||
+      Number.isNaN(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== datedOn
+    )
+      return [`datedOn ${datedOn} is not a valid YYYY-MM-DD date`];
+    if (datedOn.slice(0, 7) < month)
+      return [`datedOn ${datedOn} is before the month ${month}`];
+    return [];
+  }
+
+  /** Why the project's invoices already cover this month or reference. */
+  static checkExisting(
+    invoices: ExistingInvoice[],
+    expected: HoursExpectation,
+  ): string[] {
+    const problems: string[] = [];
+    for (const invoice of invoices) {
+      if (invoice.project !== expected.project) continue;
+      const name = `invoice ${invoice.reference ?? "(no reference)"}, ${invoice.url ?? "(no URL)"}`;
+      if (expected.reference && invoice.reference === expected.reference)
+        problems.push(`${name}: already has this reference. Stop`);
+      else if (
+        !(invoice.reference ?? "").endsWith(EXPENSES_SUFFIX) &&
+        invoice.comments?.includes(period(expected.month))
+      )
+        problems.push(`${name}: already says ${period(expected.month)}. Stop`);
+    }
+    return problems;
+  }
+
+  /**
+   * Why a task would not price its hours at the expected rate. FreeAgent
+   * takes the price from the task, so this is checked before a draft exists.
+   */
+  static checkTask(url: string, task: Task, rate: number): string[] {
+    const problems: string[] = [];
+    if (
+      hundredths(Number(task.billing_rate || Number.NaN)) !== hundredths(rate)
+    )
+      problems.push(
+        `task ${url}: billing rate is ${task.billing_rate ?? "missing"}, not ${rate}`,
+      );
+    if (task.billing_period !== "hour")
+      problems.push(
+        `task ${url}: billing period is ${task.billing_period ?? "missing"}, not hour`,
+      );
+    if (task.is_billable === false)
+      problems.push(`task ${url}: the task is not billable`);
+    return problems;
   }
 
   /** Compare a created invoice and its slips with what was planned. */
@@ -120,7 +197,7 @@ export class HoursBilling {
     for (const slip of check.slips) {
       if (billedOn.get(slip.url) !== invoiceUrl)
         problems.push(
-          `${HoursBilling.name(slip)}: the slip is not marked as billed on this invoice`,
+          `${HoursBilling.label(slip)}: the slip is not marked as billed on this invoice`,
         );
     }
     return {
@@ -133,7 +210,7 @@ export class HoursBilling {
   }
 
   /** How a slip is named in a problem. */
-  private static name(slip: Timeslip): string {
+  private static label(slip: Timeslip): string {
     return `slip ${slip.dated_on ?? "(no date)"}, ${slip.hours ?? "?"} h, ${slip.url ?? "(no URL)"}`;
   }
 }
@@ -150,13 +227,19 @@ export class InvoiceDrafts {
   }
 
   /**
-   * Create the draft and read it back. Plans again first, so a slip recorded
-   * after the approved plan stops the write. The draft exists once the POST
+   * Create the draft and read it back. Plans again first, so a slip or an
+   * invoice recorded after the approved plan stops the write. The draft exists once the POST
    * returns, so a failed read-back is reported as a problem with its URL and
    * never thrown, which would invite a second draft.
    */
   async createDraft(request: HoursDraftRequest): Promise<DraftResult> {
-    const check = await this.plan(request);
+    const planned = await this.plan(request);
+    const problems = [
+      ...planned.problems,
+      ...HoursBilling.checkDate(request.datedOn, request.month),
+      ...(await this.checkBankAccount(request)),
+    ];
+    const check = { ...planned, ok: problems.length === 0, problems };
     if (!check.ok) return { check, created: false };
 
     const body = await this.client.request<{ invoice?: { url?: string } }>({
@@ -168,7 +251,7 @@ export class InvoiceDrafts {
             ? { always_show_bic_and_iban: true }
             : {}),
           bank_account: request.bankAccount,
-          comments: `Period: ${request.month.replace("-", "/")}`,
+          comments: period(request.month),
           contact: request.contact,
           currency: request.currency,
           dated_on: request.datedOn,
@@ -200,7 +283,10 @@ export class InvoiceDrafts {
     return { check, created: true, invoice: url, readBack };
   }
 
-  /** Check the project's unbilled timeslips. Writes nothing. */
+  /**
+   * Check the project's unbilled timeslips, their tasks and the project's
+   * invoices. Writes nothing.
+   */
   async plan(expected: HoursExpectation): Promise<HoursCheck> {
     const slips = await this.timeslips({
       project: expected.project,
@@ -208,12 +294,79 @@ export class InvoiceDrafts {
     });
     // The server's filters are not trusted alone: another project's slip, or a
     // billed one, must never count towards this invoice.
-    return HoursBilling.check(
-      slips.filter(
-        (slip) => slip.project === expected.project && !slip.billed_on_invoice,
-      ),
-      expected,
+    const unbilled = slips.filter(
+      (slip) => slip.project === expected.project && !slip.billed_on_invoice,
     );
+    const check = HoursBilling.check(unbilled, expected);
+    const problems = [
+      ...check.problems,
+      ...(await this.checkTasks(unbilled, expected.rate)),
+      ...HoursBilling.checkExisting(
+        await this.invoices(expected.project),
+        expected,
+      ),
+    ];
+    return { ...check, ok: problems.length === 0, problems };
+  }
+
+  private async checkBankAccount(
+    request: HoursDraftRequest,
+  ): Promise<string[]> {
+    const { bank_account: account } = await this.client.request<{
+      bank_account?: { currency?: string };
+    }>({ path: new URL(request.bankAccount).pathname });
+    if (account?.currency === request.currency) return [];
+    return [
+      `bank account ${request.bankAccount}: currency is ${account?.currency ?? "missing"}, not ${request.currency}`,
+    ];
+  }
+
+  private async checkTasks(slips: Timeslip[], rate: number): Promise<string[]> {
+    const problems: string[] = [];
+    const urls = new Set(slips.flatMap((slip) => slip.task ?? []));
+    for (const url of urls) {
+      const { task } = await this.client.request<{ task?: Task }>({
+        path: new URL(url).pathname,
+      });
+      problems.push(...HoursBilling.checkTask(url, task ?? {}, rate));
+    }
+    return problems;
+  }
+
+  /**
+   * The invoices that could belong to the project. FreeAgent's invoice list
+   * leaves out `comments` (observed), so each candidate without them is read
+   * on its own. One without a `project` is read too, rather than skipped,
+   * because a guard that skips what it cannot see passes in silence.
+   */
+  private async invoices(project: string): Promise<ExistingInvoice[]> {
+    const listed = await Paging.collect<ExistingInvoice>(
+      async (page) =>
+        (
+          await this.client.request<{ invoices?: ExistingInvoice[] }>({
+            path: "/v2/invoices",
+            query: { page, per_page: PER_PAGE, view: "all" },
+          })
+        ).invoices ?? [],
+      PER_PAGE,
+    );
+    const candidates: ExistingInvoice[] = [];
+    for (const item of listed) {
+      if (item.project !== undefined && item.project !== project) continue;
+      if (item.project !== undefined && item.comments !== undefined) {
+        candidates.push(item);
+        continue;
+      }
+      if (!item.url) {
+        candidates.push(item);
+        continue;
+      }
+      const { invoice } = await this.client.request<{
+        invoice?: ExistingInvoice;
+      }>({ path: new URL(item.url).pathname });
+      candidates.push({ ...item, ...invoice });
+    }
+    return candidates;
   }
 
   private async readBack(

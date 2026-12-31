@@ -94,26 +94,42 @@ line leaves the month unbilled, and the next invoice bills it again.
 
 Call `invoices_plan` for each client:
 
-| Input     | Value                                                       |
-| --------- | ----------------------------------------------------------- |
-| `project` | The client's project URI from `finance.json`                |
-| `month`   | The month from Step 1, as `YYYY-MM`                         |
-| `hours`   | The FreeAgent total from Step 2, which every mirror has met |
-| `rate`    | The hourly rate from `rules.md`                             |
+| Input       | Value                                                       |
+| ----------- | ----------------------------------------------------------- |
+| `project`   | The client's project URI from `finance.json`                |
+| `month`     | The month from Step 1, as `YYYY-MM`                         |
+| `hours`     | The FreeAgent total from Step 2, which every mirror has met |
+| `rate`      | The hourly rate from `rules.md`                             |
+| `reference` | `<PREFIX>-<YYYYMM>`, the reference the invoice will get     |
 
 Never take `hours` from the user's message or from a mirror alone.
 
 The plan is `ok` only when the project's unbilled timeslips are exactly that
-month and add up to `hours`. Otherwise it lists each problem and names the
+month and add up to `hours`, every task bills `rate` per hour, and the project
+has no invoice for the month. Otherwise it lists each problem and names the
 slip. **A problem stops that client.** These are the problems:
 
 - an unbilled slip dated before the month, or after it,
 - a slip without a description,
-- a total that differs from the timesheet total, for example a missing slip.
+- a total that differs from the timesheet total, for example a missing slip,
+- a slip without a task, or a task that is not billable, is billed per day or
+  has a billing rate other than `rate`,
+- an invoice on the project with the same reference, or with this month's
+  `Period:` comment.
 
 Report the slips to the user and let them decide. An older slip may already be
 on an earlier invoice as a typed line, so billing it here could charge the
 client twice. Never get round a stopped plan with a typed line.
+
+A slip dated after the month stops the plan, because FreeAgent's docs do not say
+whether `include_timeslips` stops at the invoice date. Create a month's invoices
+before the next month's slips are written, for example before `timesheets_sync`
+runs in the new month. When those slips already exist, stop and report it. Do
+not type a line instead.
+
+`invoices_create_draft` also creates nothing when `datedOn` is before the month
+or the bank account is in a currency other than the invoice's. A later date is
+allowed.
 
 The draft will have these fields. They are also the other inputs of
 `invoices_create_draft`:
@@ -134,10 +150,16 @@ The tool itself sets `Period: <YYYY>/<MM>` in the comments, keeps
 shows BIC and IBAN.** A Swedish client pays from a Swedish bank, and an invoice
 without the IBAN cannot be paid by international transfer.
 
-FreeAgent prices the hours from the billing rate it holds, so the tool cannot
-set the price. The read-back in Step 5 compares it with `rate`.
+FreeAgent prices the hours from the task's billing rate, so the tool cannot set
+the price. The plan compares that rate with `rate`, and the read-back in Step 5
+checks it again. The text on the hours line also comes from FreeAgent (project
+and task name), not from the line description in `rules.md`.
 
 ### Expenses invoice, separate
+
+The expenses invoice carries the same `Period:` comment. An invoice whose
+reference ends in `-EXP` does not stop the hours plan; any other invoice of the
+project with the month's `Period:` comment or the same reference does.
 
 Rebillable expenses never go on the hours invoice. For each client, find the
 month's unbilled rebillable expenses: expenses on the client's project with a

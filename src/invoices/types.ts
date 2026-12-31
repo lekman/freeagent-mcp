@@ -88,6 +88,8 @@ export interface HoursExpectation {
   project: string;
   /** Agreed price per hour. */
   rate: number;
+  /** Reference of the planned invoice, to find one that already has it. */
+  reference?: string;
 }
 
 /** One unbilled timeslip, as shown in a plan. */
