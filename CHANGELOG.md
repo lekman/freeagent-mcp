@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2](https://github.com/lekman/freeagent-mcp/compare/v1.6.1...v1.6.2) (2026-12-31)
+
+
+### Fixes
+
+* **invoices:** refuse a wrong rate, a second invoice, an early date or a wrong bank account before creating a draft ([#18](https://github.com/lekman/freeagent-mcp/issues/18)) ([f1d85eb](https://github.com/lekman/freeagent-mcp/commit/f1d85eb9ddf23b3c3d89367cb0cb4c13551aadb3))
+
 ## [1.6.1](https://github.com/lekman/freeagent-mcp/compare/v1.6.0...v1.6.1) (2026-12-31)
 
 
