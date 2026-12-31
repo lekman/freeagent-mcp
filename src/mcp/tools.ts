@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import type { AdminPack } from "../admin/index.ts";
+import type { InvoiceDrafts } from "../invoices/index.ts";
 import type { TimesheetPlan } from "../timesheets/index.ts";
 
 import { AdminReport } from "../admin/index.ts";
@@ -16,6 +17,12 @@ export interface TimesheetToolDeps {
   today: () => string;
   /** The timesheet reader and writer. */
   writer: () => TimesheetWriter;
+}
+
+/** How the invoice tools reach FreeAgent. */
+export interface InvoiceToolDeps {
+  /** The draft hours invoice planner and writer. */
+  drafts: () => InvoiceDrafts;
 }
 
 /** How the admin tools reach FreeAgent. */
@@ -33,6 +40,22 @@ const DATE = z
 const HOURS = z
   .record(z.string(), z.number().positive())
   .describe('Total hours per configured client label, e.g. {"Acme": 40}');
+
+const URI = z.url();
+const HOURS_PLAN = {
+  hours: z
+    .number()
+    .positive()
+    .describe(
+      "The month's timesheet total, checked against every timesheet system",
+    ),
+  month: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .describe("Month to bill, YYYY-MM"),
+  project: URI.describe("Project URI"),
+  rate: z.number().positive().describe("Agreed price per hour"),
+};
 
 const text = (value: unknown) => ({
   content: [{ text: JSON.stringify(value, null, 2), type: "text" as const }],
@@ -159,6 +182,50 @@ export function registerTimesheetTools(
         .run({ dryRun, from: from ?? range.from, to: range.to });
       const failed = (report.readBack?.mismatches.length ?? 0) > 0;
       return { ...text(report), ...(failed ? { isError: true } : {}) };
+    },
+  );
+}
+
+/**
+ * The invoice tools. `invoices_plan` never writes; `invoices_create_draft`
+ * plans again, creates a draft from the timeslips and reads it back. Neither
+ * sends an invoice.
+ */
+export function registerInvoiceTools(
+  server: McpServer,
+  deps: InvoiceToolDeps,
+): void {
+  server.registerTool(
+    "invoices_plan",
+    {
+      annotations: { readOnlyHint: true },
+      description:
+        "Read-only. Check that a project's unbilled timeslips are exactly the month to bill and equal the timesheet total. Returns the slips, the totals and every problem, each naming the slip. Show this to the user before calling invoices_create_draft.",
+      inputSchema: HOURS_PLAN,
+    },
+    async (input) => text(await deps.drafts().plan(input)),
+  );
+
+  server.registerTool(
+    "invoices_create_draft",
+    {
+      annotations: { destructiveHint: false, readOnlyHint: false },
+      description:
+        "Create one draft hours invoice from the project's unbilled timeslips. Call only after the user approved the plan from invoices_plan. Plans again and writes nothing when the check fails. Reads back status, hours, rate, net value and the slips' billing link, and reports every difference. Never sends the invoice.",
+      inputSchema: {
+        ...HOURS_PLAN,
+        bankAccount: URI.describe("Bank account URI"),
+        contact: URI.describe("Contact URI"),
+        currency: z.string().regex(/^[A-Z]{3}$/),
+        datedOn: DATE,
+        paymentTermsInDays: z.number().int().nonnegative(),
+        reference: z.string().min(1),
+      },
+    },
+    async (input) => {
+      const result = await deps.drafts().createDraft(input);
+      const failed = !result.created || result.readBack.problems.length > 0;
+      return { ...text(result), ...(failed ? { isError: true } : {}) };
     },
   );
 }

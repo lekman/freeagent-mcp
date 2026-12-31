@@ -30,7 +30,9 @@ writes waits for an explicit yes.
   without a row is an error, never a guess. Offer to add the row from the
   client's last hours invoice, and write it only after a yes.
 
-**The MCP server has no invoice tools yet.** Reads and writes go through the
+**Hours invoices go through the MCP tools** `invoices_plan` and
+`invoices_create_draft`. Everything else here (listing invoices, expenses
+invoices, reading back, sending) has no MCP tool yet and goes through the
 Python helper, as for bills:
 
 ```python
@@ -86,31 +88,54 @@ second one.
 
 ### Hours invoice, one per client
 
-| Field                      | Value                                                        |
-| -------------------------- | ------------------------------------------------------------ |
-| `reference`                | `<PREFIX>-<YYYYMM>`, for example `ACME-202611`               |
-| `contact`                  | From `rules.md`                                              |
-| `project`                  | The client's project URI from `finance.json`                 |
-| `dated_on`                 | The date from Step 1                                         |
-| `payment_terms_in_days`    | From `rules.md`. Clients differ, so never assume 30          |
-| `currency`                 | From `rules.md`                                              |
-| `comments`                 | `Period: <YYYY>/<MM>`, for example `Period: 2026/11`. Always |
-| `bank_account`             | The account `rules.md` names for the currency                |
-| `always_show_bic_and_iban` | `true` for an invoice in Swedish kronor (SEK)                |
-| `send_new_invoice_emails`  | `false`                                                      |
-| `invoice_items`            | One `Hours` line: the month's FreeAgent total × the rate     |
+**The hours come from the timeslips, never from a typed line.** FreeAgent marks
+a timeslip as billed only when the invoice is built from it. A typed `Hours`
+line leaves the month unbilled, and the next invoice bills it again.
+
+Call `invoices_plan` for each client:
+
+| Input     | Value                                                       |
+| --------- | ----------------------------------------------------------- |
+| `project` | The client's project URI from `finance.json`                |
+| `month`   | The month from Step 1, as `YYYY-MM`                         |
+| `hours`   | The FreeAgent total from Step 2, which every mirror has met |
+| `rate`    | The hourly rate from `rules.md`                             |
+
+Never take `hours` from the user's message or from a mirror alone.
+
+The plan is `ok` only when the project's unbilled timeslips are exactly that
+month and add up to `hours`. Otherwise it lists each problem and names the
+slip. **A problem stops that client.** These are the problems:
+
+- an unbilled slip dated before the month, or after it,
+- a slip without a description,
+- a total that differs from the timesheet total, for example a missing slip.
+
+Report the slips to the user and let them decide. An older slip may already be
+on an earlier invoice as a typed line, so billing it here could charge the
+client twice. Never get round a stopped plan with a typed line.
+
+The draft will have these fields. They are also the other inputs of
+`invoices_create_draft`:
+
+| Input                | Value                                               |
+| -------------------- | --------------------------------------------------- |
+| `reference`          | `<PREFIX>-<YYYYMM>`, for example `ACME-202611`      |
+| `contact`            | From `rules.md`                                     |
+| `datedOn`            | The date from Step 1                                |
+| `paymentTermsInDays` | From `rules.md`. Clients differ, so never assume 30 |
+| `currency`           | From `rules.md`                                     |
+| `bankAccount`        | The account `rules.md` names for the currency       |
+
+The tool itself sets `Period: <YYYY>/<MM>` in the comments, keeps
+`send_new_invoice_emails` off, and shows BIC and IBAN for SEK.
 
 **An invoice in SEK always uses the SEK bank account from `rules.md` and always
 shows BIC and IBAN.** A Swedish client pays from a Swedish bank, and an invoice
 without the IBAN cannot be paid by international transfer.
 
-The line's quantity is the FreeAgent total from Step 2, which the gate has just
-proved equal to every mirror. Never take it from the user's message or from a
-mirror alone.
-
-Leave `sales_tax_status` and `sales_tax_rate` off the item unless `rules.md`
-says otherwise. FreeAgent sets the status from the company's tax settings, and
-it refuses some explicit rates.
+FreeAgent prices the hours from the billing rate it holds, so the tool cannot
+set the price. The read-back in Step 5 compares it with `rate`.
 
 ### Expenses invoice, separate
 
@@ -131,17 +156,28 @@ checked before the draft exists.
 
 ### The gate
 
-Show every planned invoice: reference, client, quantity × rate, net value,
-terms, due date, bank account, BIC and IBAN. Get an explicit yes. The request
+Show every planned invoice: reference, client, hours × rate, net value, terms,
+due date, bank account, BIC and IBAN. For hours invoices, take the hours and net
+value from `invoices_plan`. Get an explicit yes. The request
 "create my invoices" is not the approval.
 
 ## Step 5: Create the drafts
 
-`POST /v2/invoices` for each planned invoice. A new invoice is a draft and no
-email goes out. Then read each one back with `GET /v2/invoices/:id` and compare
-it with the plan: reference, status `Draft`, net value, terms, due date, bank
-account, `always_show_bic_and_iban`. A mismatch is reported, not patched in
-silence.
+A new invoice is a draft and no email goes out. It stays a draft until the user
+says to send it (Step 7).
+
+**Hours invoices:** call `invoices_create_draft` once per approved plan. It
+plans again and creates nothing when the check fails. It then reads back status,
+hours, rate, net value and whether each slip is marked as billed on the new
+invoice. Report the hours, rate and total it read. Report every problem it
+returns, with the invoice link. Do not patch the draft, do not send it and do
+not call the tool again for the same month: the draft already exists. The user
+decides what happens to it.
+
+**Expenses invoices:** `POST /v2/invoices`, then read each one back with
+`GET /v2/invoices/:id` and compare it with the plan: reference, status `Draft`,
+net value, terms, due date, bank account, `always_show_bic_and_iban`. A
+mismatch is reported, not patched in silence.
 
 ## Step 6: Open every draft in the browser
 
@@ -184,6 +220,8 @@ due date from FreeAgent, not from the calls' return values.
   and every mirror, or nothing is created.
 - **References are `<PREFIX>-<YYYYMM>`, expenses `<PREFIX>-<YYYYMM>-EXP`.**
 - **Every invoice says `Period: <YYYY>/<MM>`.**
+- **An hours invoice never has a hand-typed hours line.** Its hours come from
+  the timeslips.
 - **Expenses go on their own invoice**, never on the hours invoice.
 - **SEK means the SEK bank account and BIC and IBAN shown.**
 - **Drafts first, then the browser, then sending.** Sending is a separate yes.

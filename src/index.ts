@@ -70,8 +70,19 @@ export type {
   TasksRunner,
   WorkReport,
 } from "./evidence/index.ts";
-export { InvoiceReader, Invoices } from "./invoices/index.ts";
+export {
+  HoursBilling,
+  InvoiceDrafts,
+  InvoiceReader,
+  Invoices,
+} from "./invoices/index.ts";
 export type {
+  DraftReadBack,
+  DraftResult,
+  HoursCheck,
+  HoursDraftRequest,
+  HoursExpectation,
+  PlannedHoursSlip,
   Invoice,
   InvoiceEvidence,
   InvoiceStatus,

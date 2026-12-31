@@ -1,5 +1,7 @@
 /** A timeslip as returned by `GET /v2/timeslips`. */
 export interface Timeslip {
+  /** Invoice URI that bills this timeslip; absent while unbilled. */
+  billed_on_invoice?: string;
   /** Optional free-text comment. */
   comment?: string;
   /** Date worked, YYYY-MM-DD. */
