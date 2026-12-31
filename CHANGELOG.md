@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/lekman/freeagent-mcp/compare/v1.6.0...v1.6.1) (2026-12-31)
+
+
+### Fixes
+
+* **invoices:** build hours invoices from timeslips so billed time is marked ([#15](https://github.com/lekman/freeagent-mcp/issues/15)) ([ee87d98](https://github.com/lekman/freeagent-mcp/commit/ee87d9831bfee94766ffa7550cb738adbd68b3dd))
+
 ## [1.6.0](https://github.com/lekman/freeagent-mcp/compare/v1.5.0...v1.6.0) (2026-12-15)
 
 
