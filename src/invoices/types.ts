@@ -77,3 +77,73 @@ export interface InvoiceEvidence {
   /** Verdict. */
   state: EvidenceState;
 }
+
+/** What the month's hours invoice has to match. */
+export interface HoursExpectation {
+  /** The month's timesheet total, already checked against every timesheet system. */
+  hours: number;
+  /** Month to bill, YYYY-MM. */
+  month: string;
+  /** Project URI. */
+  project: string;
+  /** Agreed price per hour. */
+  rate: number;
+}
+
+/** One unbilled timeslip, as shown in a plan. */
+export interface PlannedHoursSlip {
+  comment: string;
+  dated_on: string;
+  hours: string;
+  url: string;
+}
+
+/** The result of checking a project's unbilled timeslips. Writes nothing. */
+export interface HoursCheck {
+  /** Price times expected hours. */
+  expectedNet: number;
+  /** True when there are no problems. */
+  ok: boolean;
+  /** Each one says why no invoice may be created, and names the slip. */
+  problems: string[];
+  /** Every unbilled slip found for the project. */
+  slips: PlannedHoursSlip[];
+  /** Sum of the slips' hours. */
+  totalHours: number;
+}
+
+/** A draft hours invoice to create. */
+export interface HoursDraftRequest extends HoursExpectation {
+  /** Bank account URI shown on the invoice. */
+  bankAccount: string;
+  /** Contact URI. */
+  contact: string;
+  currency: string;
+  /** Invoice date, YYYY-MM-DD. */
+  datedOn: string;
+  paymentTermsInDays: number;
+  reference: string;
+}
+
+/** What FreeAgent holds after the draft was created. */
+export interface DraftReadBack {
+  /** Sum of the quantities on the Hours lines. */
+  hours?: number;
+  netValue?: number;
+  /** Anything that differs from the plan. Empty when the draft is as planned. */
+  problems: string[];
+  /** Price on each Hours line. */
+  rates: number[];
+  status?: string;
+}
+
+/** The outcome of creating a draft. */
+export type DraftResult =
+  | { check: HoursCheck; created: false }
+  | {
+      check: HoursCheck;
+      created: true;
+      /** URI of the new invoice. */
+      invoice: string;
+      readBack: DraftReadBack;
+    };

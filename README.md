@@ -64,14 +64,16 @@ run.
 }
 ```
 
-| Tool                  | Does                                                                           |
-| --------------------- | ------------------------------------------------------------------------------ |
-| `timesheets_show`     | Read-only: the timeslips in a range, and which have no description             |
-| `timesheets_plan`     | Read-only: the grid a weekly total turns into, with conflicts and skipped days |
-| `timesheets_apply`    | Create the planned timeslips; writes nothing when any recorded day conflicts   |
-| `timesheets_describe` | Set each day's description as the timeslip comment; changes nothing else       |
-| `timesheets_sync`     | Write the hours the standing rules cover, describe bare slips, read back       |
-| `admin_pack`          | Read-only: the admin pack for one day as Markdown                              |
+| Tool                    | Does                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `invoices_plan`         | Read-only: whether the unbilled slips are exactly the month to bill            |
+| `invoices_create_draft` | Draft an hours invoice from the timeslips and read it back; never sends        |
+| `timesheets_show`       | Read-only: the timeslips in a range, and which have no description             |
+| `timesheets_plan`       | Read-only: the grid a weekly total turns into, with conflicts and skipped days |
+| `timesheets_apply`      | Create the planned timeslips; writes nothing when any recorded day conflicts   |
+| `timesheets_describe`   | Set each day's description as the timeslip comment; changes nothing else       |
+| `timesheets_sync`       | Write the hours the standing rules cover, describe bare slips, read back       |
+| `admin_pack`            | Read-only: the admin pack for one day as Markdown                              |
 
 It reads the OAuth credentials from `~/.config/freeagent/.env` and the client
 mapping from `~/.config/freeagent/finance.json`, both written by

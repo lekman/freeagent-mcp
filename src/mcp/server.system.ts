@@ -5,9 +5,14 @@ import { AdminPack, fetchFxRates } from "../admin/index.ts";
 import { ClientFactory } from "../client/index.ts";
 import { ConfigStore } from "../config/index.ts";
 import { runTasksCli, WorkEvidence } from "../evidence/index.ts";
+import { InvoiceDrafts } from "../invoices/index.ts";
 import { TimesheetSync, TimesheetWriter } from "../timesheets/index.ts";
 import { loadEnvFile } from "./env.system.ts";
-import { registerAdminTools, registerTimesheetTools } from "./tools.ts";
+import {
+  registerAdminTools,
+  registerInvoiceTools,
+  registerTimesheetTools,
+} from "./tools.ts";
 
 /** Start the FreeAgent MCP server on stdio. */
 export async function serveStdio(version: string): Promise<void> {
@@ -24,6 +29,9 @@ export async function serveStdio(version: string): Promise<void> {
     today,
     writer: () =>
       new TimesheetWriter(ClientFactory.fromEnvironment(), ConfigStore.load()),
+  });
+  registerInvoiceTools(server, {
+    drafts: () => new InvoiceDrafts(ClientFactory.fromEnvironment()),
   });
   registerAdminTools(server, {
     pack: () =>
