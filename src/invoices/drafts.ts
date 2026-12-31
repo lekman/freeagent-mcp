@@ -42,6 +42,9 @@ interface ExistingInvoice {
   url?: string;
 }
 
+/** The reference suffix of an expenses invoice, which shares the Period line. */
+const EXPENSES_SUFFIX = "-EXP";
+
 /** The Period text in an hours invoice's comments. */
 const period = (month: string) => `Period: ${month.replace("-", "/")}`;
 
@@ -121,7 +124,10 @@ export class HoursBilling {
       const name = `invoice ${invoice.reference ?? "(no reference)"}, ${invoice.url ?? "(no URL)"}`;
       if (expected.reference && invoice.reference === expected.reference)
         problems.push(`${name}: already has this reference. Stop`);
-      else if (invoice.comments?.includes(period(expected.month)))
+      else if (
+        !(invoice.reference ?? "").endsWith(EXPENSES_SUFFIX) &&
+        invoice.comments?.includes(period(expected.month))
+      )
         problems.push(`${name}: already says ${period(expected.month)}. Stop`);
     }
     return problems;
@@ -295,7 +301,10 @@ export class InvoiceDrafts {
     const problems = [
       ...check.problems,
       ...(await this.checkTasks(unbilled, expected.rate)),
-      ...HoursBilling.checkExisting(await this.invoices(), expected),
+      ...HoursBilling.checkExisting(
+        await this.invoices(expected.project),
+        expected,
+      ),
     ];
     return { ...check, ok: problems.length === 0, problems };
   }
@@ -324,8 +333,14 @@ export class InvoiceDrafts {
     return problems;
   }
 
-  private async invoices(): Promise<ExistingInvoice[]> {
-    return Paging.collect<ExistingInvoice>(
+  /**
+   * The invoices that could belong to the project. FreeAgent's invoice list
+   * leaves out `comments` (observed), so each candidate without them is read
+   * on its own. One without a `project` is read too, rather than skipped,
+   * because a guard that skips what it cannot see passes in silence.
+   */
+  private async invoices(project: string): Promise<ExistingInvoice[]> {
+    const listed = await Paging.collect<ExistingInvoice>(
       async (page) =>
         (
           await this.client.request<{ invoices?: ExistingInvoice[] }>({
@@ -335,6 +350,23 @@ export class InvoiceDrafts {
         ).invoices ?? [],
       PER_PAGE,
     );
+    const candidates: ExistingInvoice[] = [];
+    for (const item of listed) {
+      if (item.project !== undefined && item.project !== project) continue;
+      if (item.project !== undefined && item.comments !== undefined) {
+        candidates.push(item);
+        continue;
+      }
+      if (!item.url) {
+        candidates.push(item);
+        continue;
+      }
+      const { invoice } = await this.client.request<{
+        invoice?: ExistingInvoice;
+      }>({ path: new URL(item.url).pathname });
+      candidates.push({ ...item, ...invoice });
+    }
+    return candidates;
   }
 
   private async readBack(

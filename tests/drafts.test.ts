@@ -54,6 +54,7 @@ class DraftApi implements IFreeAgentClient {
   invoices: object[] = [];
   readonly posts: ApiRequest[] = [];
   readonly reads: ApiMock;
+  single: object = {};
   task: object = GOOD_TASK;
 
   constructor(
@@ -67,6 +68,8 @@ class DraftApi implements IFreeAgentClient {
         bank_account: { currency: this.currency },
       }),
       "/v2/invoices": () => ({ invoices: this.invoices }),
+      // One invoice read on its own: the list leaves out comments.
+      "/v2/invoices/1": () => ({ invoice: this.single }),
       "/v2/invoices/9": () => ({ invoice }),
       "/v2/tasks/1": () => ({ task: this.task }),
       // Filters as the API does, so a wrong read-back query finds no slips.
@@ -310,6 +313,29 @@ describe("InvoiceDrafts refusals", () => {
     expect(await refused(api)).toContain("already says Period: 2026/11");
     const plan = await new InvoiceDrafts(api).plan(EXPECTED);
     expect(plan.ok).toBe(false);
+  });
+
+  test("negative: reads comments the invoice list leaves out", async () => {
+    const api = withInvoice({ reference: "ACME-OTHER" });
+    api.single = { comments: "Period: 2026/11" };
+    expect(await refused(api)).toContain("already says Period: 2026/11");
+  });
+
+  test("negative: reads an invoice the list gives no project for", async () => {
+    const api = Object.assign(new DraftApi(), {
+      invoices: [{ reference: "ACME-OTHER", url: `${API}/invoices/1` }],
+    });
+    api.single = { comments: "Period: 2026/11", project: PROJECT };
+    expect(await refused(api)).toContain("already says Period: 2026/11");
+  });
+
+  test("an expenses invoice for the month does not stop the hours draft", async () => {
+    const api = withInvoice({
+      comments: "Period: 2026/11",
+      reference: "ACME-202611-EXP",
+    });
+    const result = await new InvoiceDrafts(api).createDraft(REQUEST);
+    expect(result.created).toBe(true);
   });
 
   test("negative: finds an invoice on a later page", async () => {

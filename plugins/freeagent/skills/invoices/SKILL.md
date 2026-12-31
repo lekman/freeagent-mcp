@@ -157,8 +157,9 @@ and task name), not from the line description in `rules.md`.
 
 ### Expenses invoice, separate
 
-Create the hours invoice first. Both carry the same `Period:` comment, so an
-expenses invoice that already exists stops the hours plan.
+The expenses invoice carries the same `Period:` comment. An invoice whose
+reference ends in `-EXP` does not stop the hours plan; any other invoice of the
+project with the month's `Period:` comment or the same reference does.
 
 Rebillable expenses never go on the hours invoice. For each client, find the
 month's unbilled rebillable expenses: expenses on the client's project with a
