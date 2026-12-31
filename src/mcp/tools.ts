@@ -200,8 +200,8 @@ export function registerInvoiceTools(
     {
       annotations: { readOnlyHint: true },
       description:
-        "Read-only. Check that a project's unbilled timeslips are exactly the month to bill and equal the timesheet total. Returns the slips, the totals and every problem, each naming the slip. Show this to the user before calling invoices_create_draft.",
-      inputSchema: HOURS_PLAN,
+        "Read-only. Check that a project's unbilled timeslips are exactly the month to bill and equal the timesheet total, that each task bills the agreed rate per hour, and that the project has no invoice for the month or with the reference. Returns the slips, the totals and every problem, each naming the slip. Show this to the user before calling invoices_create_draft.",
+      inputSchema: { ...HOURS_PLAN, reference: z.string().min(1).optional() },
     },
     async (input) => text(await deps.drafts().plan(input)),
   );
@@ -211,7 +211,7 @@ export function registerInvoiceTools(
     {
       annotations: { destructiveHint: false, readOnlyHint: false },
       description:
-        "Create one draft hours invoice from the project's unbilled timeslips. Call only after the user approved the plan from invoices_plan. Plans again and writes nothing when the check fails. Reads back status, hours, rate, net value and the slips' billing link, and reports every difference. Never sends the invoice.",
+        "Create one draft hours invoice from the project's unbilled timeslips. Call only after the user approved the plan from invoices_plan. Plans again and writes nothing when the check fails, when datedOn is before the month or when the bank account is in another currency. Reads back status, hours, rate, net value and the slips' billing link, and reports every difference. Never sends the invoice.",
       inputSchema: {
         ...HOURS_PLAN,
         bankAccount: URI.describe("Bank account URI"),

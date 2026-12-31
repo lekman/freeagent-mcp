@@ -14,6 +14,12 @@ import { ApiMock } from "./mocks/api.mock";
 const API = "https://api.freeagent.com/v2";
 const PROJECT = `${API}/projects/1`;
 const INVOICE = `${API}/invoices/9`;
+const TASK = `${API}/tasks/1`;
+const GOOD_TASK = {
+  billing_period: "hour",
+  billing_rate: "100.0",
+  is_billable: true,
+};
 const EXPECTED = { hours: 16, month: "2026-11", project: PROJECT, rate: 100 };
 const REQUEST: HoursDraftRequest = {
   ...EXPECTED,
@@ -30,6 +36,7 @@ const slip = (id: number, extra: Partial<Timeslip> = {}): Timeslip => ({
   dated_on: `2026-11-0${id}`,
   hours: "8.0",
   project: PROJECT,
+  task: TASK,
   url: `${API}/timeslips/${id}`,
   ...extra,
 });
@@ -43,8 +50,11 @@ const GOOD = {
 
 /** ApiMock for reads; records the one write the drafts may make. */
 class DraftApi implements IFreeAgentClient {
+  currency = "SEK";
+  invoices: object[] = [];
   readonly posts: ApiRequest[] = [];
   readonly reads: ApiMock;
+  task: object = GOOD_TASK;
 
   constructor(
     invoice: unknown = GOOD,
@@ -53,9 +63,20 @@ class DraftApi implements IFreeAgentClient {
     private readonly created: unknown = { invoice: { url: INVOICE } },
   ) {
     this.reads = new ApiMock({
+      "/v2/bank_accounts/1": () => ({
+        bank_account: { currency: this.currency },
+      }),
+      "/v2/invoices": () => ({ invoices: this.invoices }),
       "/v2/invoices/9": () => ({ invoice }),
+      "/v2/tasks/1": () => ({ task: this.task }),
+      // Filters as the API does, so a wrong read-back query finds no slips.
       "/v2/timeslips": (query) => ({
-        timeslips: query.view === "unbilled" ? before : after,
+        timeslips: (query.view === "unbilled" ? before : after).filter(
+          (s) =>
+            (!query.project || s.project === query.project) &&
+            (!query.from_date || s.dated_on! >= String(query.from_date)) &&
+            (!query.to_date || s.dated_on! <= String(query.to_date)),
+        ),
       }),
     });
   }
@@ -118,11 +139,19 @@ describe("HoursBilling.check", () => {
 
 describe("InvoiceDrafts", () => {
   test("plan ignores other projects and billed slips", async () => {
-    const api = new DraftApi(GOOD, LINKED, [
+    const all = [
       ...SLIPS,
       slip(4, { project: `${API}/projects/2` }),
       slip(5, { billed_on_invoice: `${API}/invoices/1` }),
-    ]);
+    ];
+    // A server that ignores its filters.
+    const api = new DraftApi();
+    const reads = new ApiMock({
+      "/v2/invoices": () => ({ invoices: [] }),
+      "/v2/tasks/1": () => ({ task: GOOD_TASK }),
+      "/v2/timeslips": () => ({ timeslips: all }),
+    });
+    Object.assign(api, { reads });
     const check = await new InvoiceDrafts(api).plan(EXPECTED);
     expect(check.ok).toBe(true);
     expect(check.slips).toHaveLength(2);
@@ -163,7 +192,7 @@ describe("InvoiceDrafts", () => {
   });
 
   test("leaves BIC and IBAN to the account default outside SEK", async () => {
-    const api = new DraftApi();
+    const api = Object.assign(new DraftApi(), { currency: "GBP" });
     await new InvoiceDrafts(api).createDraft({ ...REQUEST, currency: "GBP" });
     expect(JSON.stringify(api.posts[0]?.payload)).not.toContain("iban");
   });
@@ -221,6 +250,119 @@ describe("InvoiceDrafts", () => {
     await expect(new InvoiceDrafts(api).createDraft(REQUEST)).rejects.toThrow(
       "no invoice URL",
     );
+  });
+});
+
+describe("InvoiceDrafts refusals", () => {
+  const refused = async (
+    api: DraftApi,
+    extra: Partial<HoursDraftRequest> = {},
+  ) => {
+    const result = await new InvoiceDrafts(api).createDraft({
+      ...REQUEST,
+      ...extra,
+    });
+    expect(result.created).toBe(false);
+    expect(result.check.ok).toBe(false);
+    expect(api.posts).toHaveLength(0);
+    return result.check.problems.join("\n");
+  };
+  const withTask = (task: object) =>
+    Object.assign(new DraftApi(), { task: { ...GOOD_TASK, ...task } });
+  const withInvoice = (invoice: object) =>
+    Object.assign(new DraftApi(), {
+      invoices: [{ project: PROJECT, url: `${API}/invoices/1`, ...invoice }],
+    });
+
+  test("negative: a task with another rate", async () => {
+    expect(await refused(withTask({ billing_rate: "90.0" }))).toContain(
+      `task ${TASK}: billing rate is 90.0, not 100`,
+    );
+  });
+
+  test("negative: a task billed per day", async () => {
+    expect(await refused(withTask({ billing_period: "day" }))).toContain(
+      "billing period is day, not hour",
+    );
+  });
+
+  test("negative: a task that is not billable", async () => {
+    expect(await refused(withTask({ is_billable: false }))).toContain(
+      "not billable",
+    );
+  });
+
+  test("negative: a slip without a task", async () => {
+    const slips = [slip(2), slip(3, { task: undefined })];
+    const api = new DraftApi(GOOD, LINKED, slips);
+    expect(await refused(api)).toContain("the slip has no task");
+  });
+
+  test("negative: an invoice with the same reference, also in plan", async () => {
+    const api = withInvoice({ reference: REQUEST.reference });
+    expect(await refused(api)).toContain("already has this reference");
+    const plan = await new InvoiceDrafts(api).plan(REQUEST);
+    expect(plan.ok).toBe(false);
+  });
+
+  test("negative: an invoice for the month, also in plan", async () => {
+    const api = withInvoice({ comments: "Period: 2026/11" });
+    expect(await refused(api)).toContain("already says Period: 2026/11");
+    const plan = await new InvoiceDrafts(api).plan(EXPECTED);
+    expect(plan.ok).toBe(false);
+  });
+
+  test("negative: finds an invoice on a later page", async () => {
+    const other = { project: `${API}/projects/2` };
+    const api = new DraftApi();
+    const request = api.request.bind(api);
+    api.request = async <T>(r: ApiRequest): Promise<T> => {
+      if (r.path !== "/v2/invoices" || r.method === "POST") return request(r);
+      expect(r.query?.view).toBe("all");
+      const invoices =
+        r.query?.page === 1
+          ? Array.from({ length: 100 }, () => other)
+          : [{ project: PROJECT, reference: REQUEST.reference }];
+      return { invoices } as T;
+    };
+    expect(await refused(api)).toContain("already has this reference");
+  });
+
+  test("ignores another project's invoice", async () => {
+    const api = withInvoice({
+      comments: "Period: 2026/11",
+      project: `${API}/projects/2`,
+      reference: REQUEST.reference,
+    });
+    const result = await new InvoiceDrafts(api).createDraft(REQUEST);
+    expect(result.created).toBe(true);
+  });
+
+  test("negative: datedOn before the month", async () => {
+    expect(await refused(new DraftApi(), { datedOn: "2026-10-31" })).toContain(
+      "before the month 2026-11",
+    );
+  });
+
+  test("allows a datedOn after the month", async () => {
+    const result = await new InvoiceDrafts(new DraftApi()).createDraft({
+      ...REQUEST,
+      datedOn: "2027-01-04",
+    });
+    expect(result.created).toBe(true);
+  });
+
+  test("negative: a datedOn that is not a date", async () => {
+    for (const datedOn of ["2026-11-31", "2026-13-01", "30 November"]) {
+      expect(await refused(new DraftApi(), { datedOn })).toContain(
+        "not a valid YYYY-MM-DD date",
+      );
+    }
+  });
+
+  test("negative: a bank account in another currency", async () => {
+    const api = Object.assign(new DraftApi(), { currency: "GBP" });
+    expect(await refused(api)).toContain("currency is GBP, not SEK");
   });
 });
 
