@@ -56,15 +56,11 @@ jobs:
           config-file: .github/release-config.json
           manifest-file: .github/release-manifest.json
 
-  # Publishing is deliberately a separate job gated on a release existing, not
-  # a step inside the release job: nothing reaches npm until the release pull
-  # request has been merged by a human.
-  publish:
-    name: Publish to npm
-    needs: release
-    if: ${{ needs.release.outputs.released == 'true' }}
-    uses: ./.github/workflows/publish.yml
-    permissions:
-      contents: read
-      id-token: write
-    secrets: inherit
+  # npm publishing is not a job here. publish.yml runs on the release this job
+  # publishes, so nothing reaches npm until the release pull request is merged.
+  # Calling it from here as well failed at `npm publish` with a 404 for v1.6.0
+  # and v1.6.1, while the run started by the release published both. The likely
+  # cause is that npm's trusted publisher names publish.yml and the called run
+  # identifies as cd.yml (not confirmed in the npm settings).
+  # The release event fires because the release is made with the App token;
+  # a release made with GITHUB_TOKEN would not start publish.yml.

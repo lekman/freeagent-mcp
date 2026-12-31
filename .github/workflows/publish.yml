@@ -1,9 +1,8 @@
 name: Publish
 
 on:
-  # Called by cd.yml once Release Please has published a release, so the npm
-  # publish is gated on a merged release pull request rather than on a push.
-  workflow_call:
+  # Runs on the release Release Please publishes, so the npm publish is gated
+  # on a merged release pull request rather than on a push.
   release:
     types: [published]
   workflow_dispatch:
